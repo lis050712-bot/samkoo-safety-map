@@ -1,0 +1,2899 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>남기공장 1층 안전지도 · 공정별 SOP &amp; AI 위험진단</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Noto Sans KR -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet" />
+
+  <style>
+    body {
+      font-family: 'Inter', 'Noto Sans KR', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    /* 지도 뷰포트 및 팬/줌 캔버스 */
+    #mapViewport {
+      background-color: #f1f5f9;
+      background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+      background-size: 20px 20px;
+      cursor: grab;
+      touch-action: none;
+      user-select: none;
+    }
+    #mapViewport.grabbing {
+      cursor: grabbing;
+    }
+
+    /* 공정 구역 인터랙션 */
+    .zone-group {
+      cursor: pointer;
+      transition: filter 0.18s ease, opacity 0.18s ease;
+    }
+    .zone-group:hover .zone-shape {
+      filter: brightness(1.06);
+      stroke-width: 4.5;
+    }
+    .zone-group.selected .zone-shape {
+      stroke: #dc2626 !important;
+      stroke-width: 5.5 !important;
+      filter: drop-shadow(0 0 8px rgba(220, 38, 38, 0.45));
+    }
+
+    /* CNC 호기 칩 인터랙션 */
+    .cnc-chip {
+      cursor: pointer;
+      transition: filter 0.15s ease;
+    }
+    .cnc-chip:hover rect {
+      fill: #fff7ed;
+      stroke: #ea580c;
+      stroke-width: 2.5;
+    }
+    .cnc-chip.selected rect {
+      fill: #ffedd5 !important;
+      stroke: #dc2626 !important;
+      stroke-width: 3.2 !important;
+      filter: drop-shadow(0 0 5px rgba(220, 38, 38, 0.5));
+    }
+
+    /* 설비 마커 떨림 방지 2중 그룹: 외부(.marker-hit) 위치 고정, 내부(.marker-visual)만 스케일 */
+    .marker-hit {
+      cursor: pointer;
+    }
+    .marker-visual {
+      transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), filter 0.16s ease;
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+    .marker-hit:hover .marker-visual {
+      transform: scale(1.22);
+      filter: drop-shadow(0 3px 5px rgba(15, 23, 42, 0.38));
+    }
+
+    /* 피난 동선 흐름 애니메이션 */
+    @keyframes dashFlow {
+      to {
+        stroke-dashoffset: -28;
+      }
+    }
+    .evac-path {
+      stroke-dasharray: 10 4;
+      animation: dashFlow 1.2s linear infinite;
+    }
+
+    /* 커스텀 스크롤바 */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- ==================== 상단 헤더 ==================== -->
+  <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30 border-b border-slate-800">
+    <div class="max-w-[1680px] mx-auto px-3 sm:px-5 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+      <!-- 좌측: 브랜드 및 타이틀 -->
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-red-600 to-orange-500 flex items-center justify-center shadow-sm shrink-0">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z"/>
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <h1 class="text-sm sm:text-base font-extrabold tracking-tight text-white">남기공장 1층 안전지도</h1>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500/20 text-red-300 border border-red-500/30">SL-SAF-04 반영</span>
+          </div>
+          <p class="text-[11px] text-slate-400 hidden sm:block">피난 안내도 기반 9개 공정별 안전작업절차(SOP) · AI 위험감지 · 종사자 의견 청취</p>
+        </div>
+      </div>
+
+      <!-- 우측: 빠른 이동 + AI 카메라/종사자 의견 + JSON 내보내기/가져오기 -->
+      <div class="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap">
+        <div class="relative flex-1 sm:flex-initial sm:w-52">
+          <select id="quickZoneSelect" aria-label="공정 빠른 선택"
+            class="w-full appearance-none bg-slate-800 border border-slate-700 text-slate-100 text-xs font-medium rounded-lg pl-3 pr-8 py-2 focus:outline-none focus:ring-2 focus:ring-red-500 transition">
+            <option value="">🔍 공정 / CNC 호기 이동...</option>
+          </select>
+          <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-400">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+          </div>
+        </div>
+
+        <button id="headerAiCamBtn" type="button"
+          class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-sm transition shrink-0">
+          <span>📷</span>
+          <span>AI 위험카메라</span>
+        </button>
+
+        <button id="headerFeedbackBtn" type="button"
+          class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition shrink-0">
+          <span>💬</span>
+          <span>종사자 의견</span>
+          <span id="headerFeedbackCount" class="px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold leading-none">0</span>
+        </button>
+
+        <label for="importJsonInput"
+          class="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition shrink-0">
+          <span>📤</span>
+          <span>JSON 가져오기</span>
+          <input id="importJsonInput" type="file" accept=".json" class="hidden" />
+        </label>
+
+        <button id="exportJsonBtn" type="button"
+          class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition shrink-0">
+          <span>📥</span>
+          <span>JSON 내보내기</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== 메인 컨텐츠 (좌측 도면 + 우측 상세 패널) ==================== -->
+  <main class="max-w-[1680px] w-full mx-auto flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 p-3 sm:p-4">
+
+    <!-- ==================== 좌측: 안전설비 토글바 + 인터랙티브 SVG 도면 ==================== -->
+    <section class="lg:col-span-8 flex flex-col gap-3 min-w-0">
+
+      <!-- 상단 레이어 토글 및 줌 컨트롤 바 -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-2.5 sm:p-3 flex flex-wrap items-center justify-between gap-2">
+        <!-- 6대 레이어 토글 -->
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button type="button" data-layer="walls" class="layer-toggle active inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition bg-slate-900 text-white border-slate-900 shadow-xs">
+            <span class="w-3 h-3 rounded-xs bg-slate-400 inline-block border border-white/60"></span>
+            <span>벽체/셔터</span>
+          </button>
+
+          <button type="button" data-layer="extinguishers" class="layer-toggle active inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition bg-red-50 text-red-800 border-red-300 shadow-xs">
+            <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none">
+              <rect x="7" y="7" width="10" height="14" rx="2.5" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.5"/>
+              <rect x="9" y="11" width="6" height="5" rx="0.8" fill="#fef2f2"/>
+              <path d="M10 7V4.5h4V7" stroke="#1e293b" stroke-width="1.8" stroke-linecap="round"/>
+              <path d="M12 4.5h5M17 4.5l2 2.5" stroke="#1e293b" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+            <span>소화기</span>
+            <span id="cnt-extinguishers" class="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] leading-none">0</span>
+          </button>
+
+          <button type="button" data-layer="hydrants" class="layer-toggle active inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition bg-blue-50 text-blue-800 border-blue-300 shadow-xs">
+            <span class="w-3.5 h-3.5 rounded-xs bg-blue-600 border border-blue-900 inline-flex items-center justify-center text-[8px] font-black text-white">H</span>
+            <span>소화전</span>
+            <span id="cnt-hydrants" class="px-1.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px] leading-none">0</span>
+          </button>
+
+          <button type="button" data-layer="exits" class="layer-toggle active inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition bg-emerald-50 text-emerald-800 border-emerald-300 shadow-xs">
+            <span class="w-3.5 h-3.5 rounded-xs bg-emerald-600 border border-emerald-900 inline-flex items-center justify-center text-[9px] text-white font-bold">🏃</span>
+            <span>비상구</span>
+            <span id="cnt-exits" class="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] leading-none">0</span>
+          </button>
+
+          <button type="button" data-layer="chargers" class="layer-toggle active inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition bg-amber-50 text-amber-900 border-amber-300 shadow-xs">
+            <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none">
+              <rect x="2.5" y="2.5" width="19" height="19" rx="3.5" fill="#facc15" stroke="#854d0e" stroke-width="2"/>
+              <path d="M13 5L7.5 13h4.5l-1 6 5.5-8H12l1-6z" fill="#1e293b"/>
+            </svg>
+            <span>지게차 충전기</span>
+            <span id="cnt-chargers" class="px-1.5 py-0.5 rounded-full bg-amber-600 text-white text-[10px] leading-none">0</span>
+          </button>
+
+          <button type="button" data-layer="evacuation" class="layer-toggle active inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition bg-rose-50 text-rose-800 border-rose-300 shadow-xs">
+            <span class="w-4 h-0.5 bg-red-600 inline-block rounded-full"></span>
+            <span>피난 동선</span>
+          </button>
+        </div>
+
+        <!-- 우측 전체 제어 & 줌 버튼 -->
+        <div class="flex items-center gap-1.5 ml-auto">
+          <button id="toggleAllLayersBtn" type="button"
+            class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">
+            전체 끄기
+          </button>
+          <div class="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 overflow-hidden">
+            <button id="zoomOutBtn" type="button" title="축소" class="px-2.5 py-1.5 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">－</button>
+            <span id="zoomPercent" class="px-2 text-[11px] font-bold text-slate-600 min-w-[44px] text-center">100%</span>
+            <button id="zoomInBtn" type="button" title="확대" class="px-2.5 py-1.5 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">＋</button>
+            <button id="zoomResetBtn" type="button" title="화면 맞춤" class="px-2.5 py-1.5 hover:bg-slate-200 border-l border-slate-200 text-slate-700 text-xs font-bold transition">맞춤</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 도면 뷰포트 컨테이너 -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden flex flex-col flex-1 min-h-[430px] sm:min-h-[560px] lg:min-h-[650px] relative">
+        <!-- 팬/줌 뷰포트 -->
+        <div id="mapViewport" class="relative w-full flex-1 overflow-hidden flex items-center justify-center">
+          <div id="mapCanvas" class="w-full h-full flex items-center justify-center origin-center transition-transform duration-75">
+            <!-- ==================== 남기공장 1층 피난 안내도 SVG (1200x720) ==================== -->
+            <svg id="factorySvg" viewBox="0 0 1200 720" class="w-full h-auto max-h-full select-none drop-shadow-xs" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <!-- 방화셔터 파란 빗금 패턴 -->
+                <pattern id="shutterPattern" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                  <rect width="8" height="8" fill="#dbeafe" />
+                  <line x1="0" y1="0" x2="0" y2="8" stroke="#1d4ed8" stroke-width="2.5" />
+                </pattern>
+                <!-- 피난 동선 빨간 화살표 마커 -->
+                <marker id="evacArrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626" />
+                </marker>
+              </defs>
+
+              <!-- 1. 배경 및 공장 바닥 슬래브 -->
+              <rect x="0" y="0" width="1200" height="720" fill="#f8fafc" />
+              <rect x="20" y="40" width="1160" height="640" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5" />
+
+              <!-- 2. 상단 A/C · PC · 제어판 설비 및 하단/측면 부대시설 -->
+              <g id="layer-facilities" font-family="'Noto Sans KR', sans-serif" font-weight="700" text-anchor="middle">
+                <!-- 상단 A/C & PC 열 -->
+                <g fill="#eff6ff" stroke="#1e40af" stroke-width="1.5" font-size="9">
+                  <rect x="30" y="46" width="38" height="18" rx="2"/><text x="49" y="58" fill="#1e3a8a" stroke="none">A/C</text>
+                  <rect x="112" y="46" width="38" height="18" rx="2"/><text x="131" y="58" fill="#1e3a8a" stroke="none">A/C</text>
+                  <rect x="164" y="46" width="38" height="18" rx="2"/><text x="183" y="58" fill="#1e3a8a" stroke="none">A/C</text>
+                  <rect x="226" y="46" width="36" height="18" rx="2"/><text x="244" y="58" fill="#1e3a8a" stroke="none">PC</text>
+                  <rect x="266" y="46" width="46" height="18" rx="2"/><text x="289" y="57" fill="#1e3a8a" stroke="none" font-size="7.5">프레스제어</text>
+                  <rect x="322" y="46" width="38" height="18" rx="2"/><text x="341" y="58" fill="#1e3a8a" stroke="none">A/C</text>
+                  <rect x="444" y="46" width="38" height="18" rx="2"/><text x="463" y="58" fill="#1e3a8a" stroke="none">A/C</text>
+                  <rect x="522" y="46" width="38" height="18" rx="2"/><text x="541" y="58" fill="#1e3a8a" stroke="none">A/C</text>
+                  <rect x="694" y="46" width="38" height="18" rx="2"/><text x="713" y="58" fill="#1e3a8a" stroke="none">A/C</text>
+                  <rect x="800" y="46" width="38" height="18" rx="2"/><text x="819" y="58" fill="#1e3a8a" stroke="none">A/C</text>
+                  <rect x="910" y="46" width="38" height="18" rx="2"/><text x="929" y="58" fill="#1e3a8a" stroke="none">A/C</text>
+                  <rect x="962" y="46" width="38" height="18" rx="2"/><text x="981" y="58" fill="#1e3a8a" stroke="none">A/C</text>
+                </g>
+
+                <!-- 좌측 부대시설 (접착제보관함, 세척실, 화장실) -->
+                <g fill="#f8fafc" stroke="#334155" stroke-width="1.8">
+                  <rect x="26" y="138" width="38" height="118" rx="3" fill="#fefce8" stroke="#ca8a04"/>
+                  <text x="45" y="182" fill="#854d0e" stroke="none" font-size="9">접착제</text>
+                  <text x="45" y="196" fill="#854d0e" stroke="none" font-size="9">보관함</text>
+
+                  <rect x="44" y="388" width="22" height="44" rx="2" fill="#f1f5f9"/>
+                  <text x="55" y="413" fill="#334155" stroke="none" font-size="7.5" writing-mode="tb">세척실</text>
+
+                  <rect x="24" y="438" width="52" height="84" rx="3" fill="#f1f5f9"/>
+                  <text x="50" y="476" fill="#334155" stroke="none" font-size="10">화장실</text>
+                  <text x="50" y="492" fill="#64748b" stroke="none" font-size="8">(남/여)</text>
+                </g>
+
+                <!-- 하단 좌측 부대시설 (에어컴프레셔실, 보일러실, A/C, 자재보관장) -->
+                <g fill="#f1f5f9" stroke="#334155" stroke-width="1.8">
+                  <rect x="24" y="618" width="136" height="58" rx="3"/>
+                  <text x="92" y="651" fill="#1e293b" stroke="none" font-size="11">에어컴프레셔실</text>
+
+                  <rect x="164" y="618" width="100" height="58" rx="3"/>
+                  <text x="214" y="651" fill="#1e293b" stroke="none" font-size="11">보일러실</text>
+
+                  <rect x="268" y="650" width="36" height="24" rx="2" fill="#eff6ff" stroke="#1e40af" stroke-width="1.4"/>
+                  <text x="286" y="666" fill="#1e3a8a" stroke="none" font-size="9">A/C</text>
+
+                  <rect x="308" y="650" width="36" height="24" rx="2" fill="#eff6ff" stroke="#1e40af" stroke-width="1.4"/>
+                  <text x="326" y="666" fill="#1e3a8a" stroke="none" font-size="9">A/C</text>
+
+                  <rect x="348" y="628" width="52" height="48" rx="3" fill="#f8fafc"/>
+                  <text x="374" y="649" fill="#1e293b" stroke="none" font-size="9.5">자재보</text>
+                  <text x="374" y="663" fill="#1e293b" stroke="none" font-size="9.5">관장</text>
+
+                  <!-- 하단 중앙·우측 A/C -->
+                  <rect x="444" y="650" width="36" height="24" rx="2" fill="#eff6ff" stroke="#1e40af" stroke-width="1.4"/>
+                  <text x="462" y="666" fill="#1e3a8a" stroke="none" font-size="9">A/C</text>
+
+                  <rect x="530" y="650" width="36" height="24" rx="2" fill="#eff6ff" stroke="#1e40af" stroke-width="1.4"/>
+                  <text x="548" y="666" fill="#1e3a8a" stroke="none" font-size="9">A/C</text>
+
+                  <rect x="826" y="650" width="36" height="24" rx="2" fill="#eff6ff" stroke="#1e40af" stroke-width="1.4"/>
+                  <text x="844" y="666" fill="#1e3a8a" stroke="none" font-size="9">A/C</text>
+
+                  <rect x="1084" y="650" width="36" height="24" rx="2" fill="#eff6ff" stroke="#1e40af" stroke-width="1.4"/>
+                  <text x="1102" y="666" fill="#1e3a8a" stroke="none" font-size="9">A/C</text>
+                </g>
+
+                <!-- 중앙 설비 (화물용 엘리베이터, UPS실, 대차레일 3개소, 오일보관장, CNC사무실/TOOL보관장) -->
+                <g stroke="#1e40af" stroke-width="1.5">
+                  <!-- 접착2-프레스 사이 대차레일 -->
+                  <rect x="388" y="422" width="22" height="92" rx="2" fill="#eff6ff"/>
+                  <text x="399" y="468" fill="#1e3a8a" stroke="none" font-size="9" writing-mode="tb">대차레일</text>
+
+                  <!-- 화물용 엘리베이터 -->
+                  <rect x="466" y="400" width="60" height="36" rx="2" fill="#f1f5f9" stroke="#334155"/>
+                  <text x="496" y="416" fill="#334155" stroke="none" font-size="8">화물용</text>
+                  <text x="496" y="427" fill="#334155" stroke="none" font-size="8">엘리베이터</text>
+
+                  <!-- UPS실 -->
+                  <rect x="530" y="400" width="42" height="122" rx="3" fill="#f1f5f9" stroke="#334155"/>
+                  <text x="551" y="458" fill="#0f172a" stroke="none" font-size="11">UPS</text>
+                  <text x="551" y="474" fill="#0f172a" stroke="none" font-size="11">실</text>
+
+                  <!-- 중앙 대차레일 (프레스-가공 사이) -->
+                  <rect x="584" y="86" width="24" height="314" rx="2" fill="#eff6ff"/>
+                  <text x="596" y="242" fill="#1e3a8a" stroke="none" font-size="10" writing-mode="tb" letter-spacing="3">대차레일</text>
+
+                  <!-- 우측 대차레일 (가공-마감조립 사이) -->
+                  <rect x="1038" y="86" width="22" height="314" rx="2" fill="#eff6ff"/>
+                  <text x="1049" y="242" fill="#1e3a8a" stroke="none" font-size="10" writing-mode="tb" letter-spacing="3">대차레일</text>
+
+                  <!-- 오일보관장 -->
+                  <rect x="646" y="498" width="26" height="44" rx="2" fill="#fefce8" stroke="#a16207"/>
+                  <text x="659" y="520" fill="#854d0e" stroke="none" font-size="7.5" writing-mode="tb">오일보관장</text>
+
+                  <!-- CNC 가공현장 / TOOL 보관장 / CNC 사무실 -->
+                  <rect x="880" y="428" width="30" height="40" rx="2" fill="#f8fafc" stroke="#334155"/>
+                  <text x="895" y="446" fill="#334155" stroke="none" font-size="7">CNC</text>
+                  <text x="895" y="456" fill="#334155" stroke="none" font-size="6.5">가공현장</text>
+
+                  <rect x="880" y="472" width="30" height="42" rx="2" fill="#f8fafc" stroke="#334155"/>
+                  <text x="895" y="490" fill="#334155" stroke="none" font-size="7">TOOL</text>
+                  <text x="895" y="500" fill="#334155" stroke="none" font-size="6.5">보관장</text>
+
+                  <rect x="844" y="514" width="66" height="22" rx="2" fill="#f8fafc" stroke="#334155"/>
+                  <text x="877" y="528" fill="#334155" stroke="none" font-size="7.5">CNC 사무실</text>
+
+                  <!-- 우측 끝 A/C 및 마감포장제어반 -->
+                  <rect x="1164" y="294" width="14" height="48" rx="2" fill="#eff6ff" stroke="#1e40af"/>
+                  <text x="1171" y="318" fill="#1e3a8a" stroke="none" font-size="8" writing-mode="tb">A/C</text>
+                </g>
+              </g>
+
+              <!-- 3. 9개 핵심 공정 구역 (클릭 가능) -->
+              <g id="layer-zones" font-family="'Noto Sans KR', sans-serif" text-anchor="middle">
+
+                <!-- (1) 접착 1라인: 2차 접착 (Top) -->
+                <g class="zone-group" data-zone="bonding1">
+                  <rect class="zone-shape" x="72" y="78" width="234" height="202" rx="6"
+                    fill="rgba(251, 191, 36, 0.34)" stroke="#d97706" stroke-width="3.5" />
+                  <text x="189" y="170" fill="#78350f" font-size="22" font-weight="900">접착 1라인</text>
+                  <text x="189" y="196" fill="#92400e" font-size="13" font-weight="700">2차 접착 (Top)</text>
+                  <text x="189" y="216" fill="#b45309" font-size="10.5" font-weight="600">Dispenser · 이재기 #1-1~#2-2</text>
+                </g>
+
+                <!-- (2) 면검사 -->
+                <g class="zone-group" data-zone="surface_inspect">
+                  <rect class="zone-shape" x="218" y="290" width="94" height="82" rx="5"
+                    fill="rgba(101, 163, 13, 0.32)" stroke="#4d7c0f" stroke-width="3.5" />
+                  <text x="265" y="328" fill="#365314" font-size="16" font-weight="900">면검사</text>
+                  <text x="265" y="348" fill="#3f6212" font-size="10" font-weight="700">육안 · 사운드</text>
+                </g>
+
+                <!-- (3) 접착 2라인: 1차 접착 (Bottom) -->
+                <g class="zone-group" data-zone="bonding2">
+                  <rect class="zone-shape" x="108" y="400" width="268" height="172" rx="6"
+                    fill="rgba(59, 130, 246, 0.28)" stroke="#2563eb" stroke-width="3.5" />
+                  <text x="242" y="478" fill="#1e3a8a" font-size="22" font-weight="900">접착 2라인</text>
+                  <text x="242" y="504" fill="#1d4ed8" font-size="13" font-weight="700">1차 접착 (Bottom)</text>
+                  <text x="242" y="524" fill="#2563eb" font-size="10.5" font-weight="600">Dispenser · 이재기 #2 1-1~2-2</text>
+                </g>
+
+                <!-- (4) 프레스실 (프레스 #1 ~ #11 통합 구역) -->
+                <g class="zone-group" data-zone="press">
+                  <rect class="zone-shape" x="330" y="78" width="246" height="294" rx="6"
+                    fill="rgba(148, 163, 184, 0.34)" stroke="#475569" stroke-width="3.5" />
+                  <text x="453" y="216" fill="#1e293b" font-size="24" font-weight="900">프레스실</text>
+                  <text x="453" y="242" fill="#334155" font-size="12.5" font-weight="700">Panel Pressing (프레스 #1~#11)</text>
+                  <text x="453" y="262" fill="#475569" font-size="10.5" font-weight="600">가압 · 24hr 숙성라인 통합</text>
+                </g>
+
+                <!-- (5) 가공공정 (실제 도면 기준 L자형 폴리곤: 상/중 3대 + 하단 2대) -->
+                <g class="zone-group" data-zone="machining">
+                  <polygon class="zone-shape"
+                    points="626,78 1020,78 1020,406 906,406 906,522 626,522"
+                    fill="rgba(234, 88, 12, 0.22)" stroke="#ea580c" stroke-width="3.5" stroke-linejoin="round" />
+                  <text x="822" y="102" fill="#9a3412" font-size="16" font-weight="900">가공공정 (Panel 가공 · CNC #6 ~ #13 호기별 선택 가능)</text>
+                </g>
+
+                <!-- (6) 홀전용기 -->
+                <g class="zone-group" data-zone="hole_machine">
+                  <rect class="zone-shape" x="1070" y="78" width="102" height="92" rx="5"
+                    fill="rgba(37, 99, 235, 0.30)" stroke="#1d4ed8" stroke-width="3.5" />
+                  <text x="1121" y="122" fill="#1e3a8a" font-size="15.5" font-weight="900">홀전용기</text>
+                  <text x="1121" y="142" fill="#1d4ed8" font-size="10" font-weight="700">스터드홀 가공</text>
+                </g>
+
+                <!-- (7) 마감조립 -->
+                <g class="zone-group" data-zone="finish_assembly">
+                  <rect class="zone-shape" x="1070" y="180" width="102" height="224" rx="5"
+                    fill="rgba(30, 41, 59, 0.80)" stroke="#0f172a" stroke-width="3.5" />
+                  <text x="1121" y="286" fill="#ffffff" font-size="16" font-weight="900">마감조립</text>
+                  <text x="1121" y="308" fill="#cbd5e1" font-size="10" font-weight="600">샌딩 · 체결</text>
+                </g>
+
+                <!-- (8) 검사 -->
+                <g class="zone-group" data-zone="inspection">
+                  <rect class="zone-shape" x="1070" y="414" width="102" height="148" rx="5"
+                    fill="rgba(22, 163, 74, 0.32)" stroke="#15803d" stroke-width="3.5" />
+                  <text x="1121" y="484" fill="#14532d" font-size="17" font-weight="900">검사</text>
+                  <text x="1121" y="505" fill="#166534" font-size="10" font-weight="700">FP 검사 · 암실</text>
+                </g>
+
+                <!-- (9) 마감포장 -->
+                <g class="zone-group" data-zone="packaging">
+                  <rect class="zone-shape" x="1018" y="572" width="154" height="94" rx="5"
+                    fill="rgba(185, 28, 28, 0.30)" stroke="#b91c1c" stroke-width="3.5" />
+                  <text x="1095" y="616" fill="#7f1d1d" font-size="17" font-weight="900">마감포장</text>
+                  <text x="1095" y="636" fill="#991b1b" font-size="10" font-weight="700">방습제 · 랩핑 포장</text>
+                </g>
+              </g>
+
+              <!-- 4. 가공공정 내부 CNC #6 ~ #13 개별 호기 칩 (JS로 3-3-2 배치 렌더링) -->
+              <g id="layer-cnc-chips"></g>
+
+              <!-- 5. 건축 외벽, 내부 구획벽, 방화셔터, 스피드도어 (실제 도면 기준 최상단 레이어) -->
+              <g id="layer-walls">
+                <!-- 공장 외벽 (4면, 출입 개구부 반영) -->
+                <g stroke="#0f172a" stroke-width="4.5" stroke-linecap="square" fill="none">
+                  <!-- 상단 외벽 (비상구 개구부: x=752, x=862, x=1112 부근) -->
+                  <line x1="20" y1="40" x2="736" y2="40" />
+                  <line x1="768" y1="40" x2="846" y2="40" />
+                  <line x1="878" y1="40" x2="1096" y2="40" />
+                  <line x1="1128" y1="40" x2="1180" y2="40" />
+
+                  <!-- 좌측 외벽 (하단 비상구 개구부: y=578) -->
+                  <line x1="20" y1="40" x2="20" y2="562" />
+                  <line x1="20" y1="594" x2="20" y2="680" />
+
+                  <!-- 우측 외벽 -->
+                  <line x1="1180" y1="40" x2="1180" y2="680" />
+
+                  <!-- 하단 외벽 (비상구 개구부: 자재보관장 우측 x=416, 중앙 x=698, 우측 x=884) -->
+                  <line x1="20" y1="680" x2="400" y2="680" />
+                  <line x1="432" y1="680" x2="682" y2="680" />
+                  <line x1="714" y1="680" x2="868" y2="680" />
+                  <line x1="900" y1="680" x2="1180" y2="680" />
+                </g>
+
+                <!-- 내부 주요 구획벽 -->
+                <g stroke="#1e293b" stroke-width="3.8" stroke-linecap="square" fill="none">
+                  <!-- (A) 접착 1라인 - 프레스실 수직 구획벽 (x=316, y=40~382까지만, 비상구 개구부 2곳) -->
+                  <line x1="316" y1="40" x2="316" y2="162" />
+                  <line x1="316" y1="194" x2="316" y2="306" />
+                  <line x1="316" y1="338" x2="316" y2="382" />
+
+                  <!-- (B) 메인 수평 구획벽 (y=382, 좌측 ~ 중앙 대차레일 x=582까지만, 방화셔터·비상구 개구부) -->
+                  <line x1="20" y1="382" x2="88" y2="382" />
+                  <line x1="214" y1="382" x2="334" y2="382" />
+                  <line x1="430" y1="382" x2="582" y2="382" />
+
+                  <!-- (C) 좌측 화장실 우측 통로 수직벽 (x=96, y=382~618, 비상구·스피드도어 개구부) -->
+                  <line x1="96" y1="382" x2="96" y2="416" />
+                  <line x1="96" y1="448" x2="96" y2="500" />
+                  <line x1="96" y1="532" x2="96" y2="548" />
+                  <line x1="96" y1="598" x2="96" y2="618" />
+
+                  <!-- (D) 자재보관장 우측 수직 방화셔터 하단 벽체 & 비상구 통로 (x=428, y=520~680) -->
+                  <line x1="428" y1="382" x2="428" y2="520" />
+                  <line x1="428" y1="600" x2="428" y2="626" />
+                  <line x1="428" y1="658" x2="428" y2="680" />
+                  <!-- 자재보관장 우측-하단 복도 연결 짧은 칸막이 -->
+                  <line x1="404" y1="628" x2="404" y2="680" />
+
+                  <!-- (E) 중앙 가공공정 좌측 수직벽 (x=618, y=40~520에서 종료 -> 하단 복도 개방) -->
+                  <line x1="618" y1="40" x2="618" y2="82" />
+                  <line x1="618" y1="138" x2="618" y2="360" />
+                  <line x1="618" y1="448" x2="618" y2="486" />
+
+                  <!-- (F) 가공공정 하단 수평벽 (y=536, x=618~914, 비상구·방화셔터 개구부) -->
+                  <line x1="618" y1="536" x2="634" y2="536" />
+                  <line x1="666" y1="536" x2="704" y2="536" />
+                  <line x1="794" y1="536" x2="914" y2="536" />
+
+                  <!-- (G) 우측 계단형 벽체: 상단 가공-마감조립 수직벽 (x=1028, y=40~356) -->
+                  <line x1="1028" y1="40" x2="1028" y2="132" />
+                  <line x1="1028" y1="164" x2="1028" y2="232" />
+                  <line x1="1028" y1="282" x2="1028" y2="356" />
+
+                  <!-- (H) 우측 계단형 꺾임 수평벽 (y=414, x=914~1028) & 하단 수직벽 (x=914, y=414~680) -->
+                  <line x1="914" y1="414" x2="1028" y2="414" />
+                  <line x1="914" y1="414" x2="914" y2="440" />
+                  <line x1="914" y1="472" x2="914" y2="484" />
+                  <line x1="914" y1="516" x2="914" y2="554" />
+                  <line x1="914" y1="630" x2="914" y2="680" />
+                </g>
+
+                <!-- 방화셔터 (파란 빗금) -->
+                <g font-family="'Noto Sans KR', sans-serif" font-size="8.5" font-weight="800" text-anchor="middle">
+                  <!-- 접착 2라인 상단 방화셔터 (2연) -->
+                  <rect x="116" y="376" width="94" height="12" fill="url(#shutterPattern)" stroke="#1d4ed8" stroke-width="1.2"/>
+                  <text x="163" y="385" fill="#1e3a8a">방화셔터</text>
+
+                  <!-- 프레스 하단 방화셔터 -->
+                  <rect x="366" y="376" width="60" height="12" fill="url(#shutterPattern)" stroke="#1d4ed8" stroke-width="1.2"/>
+                  <text x="396" y="385" fill="#1e3a8a">방화셔터</text>
+
+                  <!-- 자재보관장 우측 수직 방화셔터 -->
+                  <rect x="422" y="524" width="12" height="72" fill="url(#shutterPattern)" stroke="#1d4ed8" stroke-width="1.2"/>
+                  <text x="428" y="560" fill="#1e3a8a" writing-mode="tb" font-size="8">방화셔터</text>
+
+                  <!-- 가공공정 하단 수평 방화셔터 -->
+                  <rect x="734" y="530" width="56" height="12" fill="url(#shutterPattern)" stroke="#1d4ed8" stroke-width="1.2"/>
+                  <text x="762" y="539" fill="#1e3a8a">방화셔터</text>
+
+                  <!-- 우측 하단 수직 방화셔터 -->
+                  <rect x="908" y="558" width="12" height="68" fill="url(#shutterPattern)" stroke="#1d4ed8" stroke-width="1.2"/>
+                  <text x="914" y="592" fill="#1e3a8a" writing-mode="tb" font-size="8">방화셔터</text>
+                </g>
+
+                <!-- 스피드도어 (녹색 바) -->
+                <g font-family="'Noto Sans KR', sans-serif" font-size="7.5" font-weight="700" text-anchor="middle">
+                  <!-- 좌측 화장실 하단 스피드도어 -->
+                  <rect x="91" y="550" width="10" height="46" rx="2" fill="#65a30d" stroke="#365314" stroke-width="1"/>
+                  <text x="96" y="573" fill="#ffffff" writing-mode="tb">스피드</text>
+
+                  <!-- 중앙 대차레일 우측 스피드도어 3개 -->
+                  <rect x="613" y="88" width="10" height="44" rx="2" fill="#65a30d" stroke="#365314" stroke-width="1"/>
+                  <rect x="613" y="364" width="10" height="38" rx="2" fill="#65a30d" stroke="#365314" stroke-width="1"/>
+                  <rect x="613" y="408" width="10" height="36" rx="2" fill="#65a30d" stroke="#365314" stroke-width="1"/>
+
+                  <!-- UPS실 우측 / 하단 스피드도어 -->
+                  <rect x="576" y="454" width="38" height="10" rx="2" fill="#65a30d" stroke="#365314" stroke-width="1"/>
+                  <rect x="576" y="531" width="42" height="10" rx="2" fill="#65a30d" stroke="#365314" stroke-width="1"/>
+
+                  <!-- 가공-마감조립 사이 스피드도어 -->
+                  <rect x="1023" y="236" width="10" height="42" rx="2" fill="#65a30d" stroke="#365314" stroke-width="1"/>
+
+                  <!-- 하단 외벽 스피드도어 2개 -->
+                  <rect x="476" y="674" width="46" height="10" rx="2" fill="#65a30d" stroke="#365314" stroke-width="1"/>
+                  <rect x="774" y="674" width="46" height="10" rx="2" fill="#65a30d" stroke="#365314" stroke-width="1"/>
+                </g>
+              </g>
+
+              <!-- 6. 피난 동선 레이어 (벽체를 통과하지 않고 비상구·복도를 따라 탈출) -->
+              <g id="layer-evacuation" fill="none" stroke="#dc2626" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+                <!-- 좌측 접착 1·2라인 -> 좌측 비상구 & 자재보관장 우측 비상구 -->
+                <path class="evac-path" d="M 189 286 L 189 356 L 106 356 L 106 578 L 28 578" marker-end="url(#evacArrow)" />
+                <path class="evac-path" d="M 106 578 L 414 578 L 414 696" marker-end="url(#evacArrow)" />
+
+                <!-- 프레스실 -> 상단 복도 -> 상단 비상구 -->
+                <path class="evac-path" d="M 316 178 L 328 178 L 328 70 L 752 70 L 752 24" marker-end="url(#evacArrow)" />
+                <path class="evac-path" d="M 350 382 L 350 364 L 598 364" />
+
+                <!-- 가공공정 상단 복도 -> 상단 비상구 3개소 -->
+                <path class="evac-path" d="M 752 70 L 862 70 L 862 24" marker-end="url(#evacArrow)" />
+                <path class="evac-path" d="M 862 70 L 1112 70 L 1112 24" marker-end="url(#evacArrow)" />
+
+                <!-- 가공공정 하단 & UPS실 -> 하단 메인 복도 -> 하단 비상구 3개소 -->
+                <path class="evac-path" d="M 562 536 L 562 636 L 698 636 L 698 696" marker-end="url(#evacArrow)" />
+                <path class="evac-path" d="M 642 536 L 642 636" />
+                <path class="evac-path" d="M 718 536 L 718 636" />
+                <path class="evac-path" d="M 562 636 L 428 636 L 414 636" />
+                <path class="evac-path" d="M 698 636 L 884 636 L 884 696" marker-end="url(#evacArrow)" />
+
+                <!-- 우측 마감조립·검사·마감포장 -> 우측 수직 복도 & 하단 연결 -->
+                <path class="evac-path" d="M 1060 70 L 1060 584 L 948 584 L 948 648 L 884 648" />
+                <path class="evac-path" d="M 914 456 L 1060 456" />
+                <path class="evac-path" d="M 914 500 L 948 500 L 948 584" />
+              </g>
+
+              <!-- 7. 안전·비상설비 마커 레이어 (JS에서 떨림 방지 2중 그룹으로 렌더링) -->
+              <g id="layer-extinguishers"></g>
+              <g id="layer-hydrants"></g>
+              <g id="layer-exits"></g>
+              <g id="layer-chargers"></g>
+            </svg>
+          </div>
+
+          <!-- 설비 마커 클릭 툴팁 -->
+          <div id="markerTooltip" class="hidden absolute z-20 max-w-xs bg-slate-900/95 text-white rounded-xl shadow-xl border border-slate-700 p-3 text-xs pointer-events-auto">
+            <div class="flex items-start justify-between gap-2 mb-1">
+              <div class="flex items-center gap-1.5">
+                <span id="tooltipBadge" class="px-1.5 py-0.5 rounded text-[10px] font-extrabold"></span>
+                <strong id="tooltipTitle" class="font-bold text-white"></strong>
+              </div>
+              <button id="closeTooltipBtn" type="button" class="text-slate-400 hover:text-white font-bold leading-none">&times;</button>
+            </div>
+            <p id="tooltipDesc" class="text-[11px] text-slate-300 leading-relaxed"></p>
+          </div>
+        </div>
+
+        <!-- 도면 하단 범례 바 -->
+        <div class="px-3.5 py-2 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+          <div class="flex flex-wrap items-center gap-3">
+            <span class="inline-flex items-center gap-1 font-semibold">
+              <span class="w-3 h-3 rounded-xs bg-slate-900 inline-block"></span> 외벽/구획벽
+            </span>
+            <span class="inline-flex items-center gap-1 font-semibold">
+              <span class="w-3 h-3 rounded-xs bg-blue-200 border border-blue-700 inline-block"></span> 방화셔터
+            </span>
+            <span class="inline-flex items-center gap-1 font-semibold">
+              <span class="w-3 h-2 rounded-xs bg-lime-600 inline-block"></span> 스피드도어
+            </span>
+            <span class="inline-flex items-center gap-1 font-semibold">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none"><rect x="7" y="7" width="10" height="14" rx="2.5" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.5"/><rect x="9" y="11" width="6" height="5" rx="0.8" fill="#fef2f2"/><path d="M10 7V4.5h4V7M12 4.5h5l2 2.5" stroke="#1e293b" stroke-width="1.8" stroke-linecap="round"/></svg> 소화기
+            </span>
+            <span class="inline-flex items-center gap-1 font-semibold">
+              <span class="w-3.5 h-3.5 rounded-xs bg-blue-600 text-white text-[8px] font-black inline-flex items-center justify-center">H</span> 소화전
+            </span>
+            <span class="inline-flex items-center gap-1 font-semibold">
+              <span class="w-3.5 h-3.5 rounded-xs bg-emerald-600 text-white text-[9px] inline-flex items-center justify-center">🏃</span> 비상구
+            </span>
+            <span class="inline-flex items-center gap-1 font-semibold">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none"><rect x="2.5" y="2.5" width="19" height="19" rx="3.5" fill="#facc15" stroke="#854d0e" stroke-width="2"/><path d="M13 5L7.5 13h4.5l-1 6 5.5-8H12l1-6z" fill="#1e293b"/></svg> 지게차 충전기
+            </span>
+          </div>
+          <span class="text-slate-400 font-medium">💡 구역/CNC 클릭: SOP 열람 · 마우스 휠/드래그: 확대·이동</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 우측: 3단 탭 패널 (공정 SOP / AI 카메라 / 종사자 의견) ==================== -->
+    <aside id="detailPanel" class="lg:col-span-4 bg-white rounded-2xl shadow-sm border border-slate-200 flex flex-col overflow-hidden lg:max-h-[calc(100vh-88px)] lg:sticky lg:top-[72px]">
+      <!-- 3단 탭 스위처 -->
+      <div class="p-2 bg-slate-100 border-b border-slate-200 grid grid-cols-3 gap-1.5 shrink-0">
+        <button type="button" data-tab="sop" class="panel-tab-btn active flex items-center justify-center gap-1 py-2 px-2 rounded-xl text-xs font-bold transition bg-white text-slate-900 shadow-xs">
+          <span>📋</span><span>공정 SOP</span>
+        </button>
+        <button type="button" data-tab="ai" class="panel-tab-btn flex items-center justify-center gap-1 py-2 px-2 rounded-xl text-xs font-bold transition text-slate-600 hover:text-slate-900 hover:bg-white/60">
+          <span>📷</span><span>AI 카메라</span>
+        </button>
+        <button type="button" data-tab="feedback" class="panel-tab-btn flex items-center justify-center gap-1 py-2 px-2 rounded-xl text-xs font-bold transition text-slate-600 hover:text-slate-900 hover:bg-white/60">
+          <span>💬</span><span>종사자 의견</span>
+          <span id="tabFeedbackCount" class="px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold leading-none">0</span>
+        </button>
+      </div>
+
+      <!-- ==================== TAB 1: 공정 SOP 패널 ==================== -->
+      <div id="tabContent-sop" class="flex flex-col flex-1 min-h-0">
+        <!-- 패널 헤더 -->
+        <div class="p-4 border-b border-slate-200 bg-slate-50 flex items-start justify-between gap-2 shrink-0">
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <span id="zoneColorDot" class="w-3.5 h-3.5 rounded-full bg-slate-400 border border-slate-300 shrink-0"></span>
+              <h2 id="zoneTitle" class="text-lg font-extrabold text-slate-900">구역을 선택해 주세요</h2>
+              <span id="zoneRiskBadge" class="hidden px-2 py-0.5 rounded-full text-[11px] font-bold"></span>
+            </div>
+            <p id="zoneSubtitle" class="text-xs text-slate-500 mt-1">좌측 도면에서 9개 공정 구역 또는 CNC 호기를 클릭하면 안전작업절차(SOP)가 표시됩니다.</p>
+          </div>
+
+          <button id="editModeBtn" type="button" class="hidden px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold shrink-0 transition">
+            ✏️ 수정
+          </button>
+        </div>
+
+        <!-- 패널 본문 -->
+        <div class="p-4 overflow-y-auto space-y-5 flex-1">
+          <!-- 초기 안내 화면 -->
+          <div id="emptyState" class="py-10 text-center space-y-3">
+            <div class="w-14 h-14 mx-auto rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-2xl">🗺️</div>
+            <div class="space-y-1">
+              <p class="text-sm font-bold text-slate-800">안전작업절차서(SL-SAF-04) 연동 완료</p>
+              <p class="text-xs text-slate-500 leading-relaxed">
+                도면의 9개 공정 구역이나 가공공정 내부 <b class="text-orange-700">CNC #6~#13</b>을 클릭하세요.<br/>
+                상단 드롭다운에서 <b>목취(인젝션키/둥근톱)</b> 절차서도 확인할 수 있습니다.
+              </p>
+            </div>
+            <div class="pt-2 flex flex-wrap justify-center gap-1.5">
+              <button type="button" onclick="selectZone('bonding2')" class="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 text-xs font-bold hover:bg-blue-100">접착 2라인(Bottom)</button>
+              <button type="button" onclick="selectZone('bonding1')" class="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold hover:bg-amber-100">접착 1라인(Top)</button>
+              <button type="button" onclick="selectZone('press')" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 border border-slate-300 text-xs font-bold hover:bg-slate-200">프레스실</button>
+              <button type="button" onclick="selectZone('cnc6')" class="px-2.5 py-1 rounded-lg bg-orange-50 text-orange-800 border border-orange-200 text-xs font-bold hover:bg-orange-100">CNC #6</button>
+            </div>
+          </div>
+
+          <!-- 상세 내용 뷰 -->
+          <div id="detailContent" class="hidden space-y-4">
+            <!-- 문서 메타 & 주요 설비/화학물질 -->
+            <div class="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span id="docMetaBadge" class="text-[11px] font-bold text-slate-600"></span>
+                <span id="equipBadge" class="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200"></span>
+              </div>
+              <div id="chemicalsWrap" class="hidden pt-1.5 border-t border-slate-200">
+                <span class="text-[11px] font-bold text-purple-800">🧪 사용 화학물질: </span>
+                <span id="chemicalsText" class="text-[11px] font-semibold text-purple-900"></span>
+              </div>
+            </div>
+
+            <!-- 1) 필수 보호구 (PPE) -->
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider">🛡️ 필수 보호구 (PPE)</h3>
+                <span class="text-[10px] text-slate-400">개인지급: 캐비넷 / 여유분: 현장 보호구함</span>
+              </div>
+              <div id="ppeContainer" class="flex flex-wrap gap-1.5"></div>
+            </div>
+
+            <!-- 2) 작업 방법 (요약) -->
+            <div class="bg-blue-50/60 rounded-xl p-3.5 border border-blue-100">
+              <h3 class="text-xs font-bold text-blue-900 uppercase tracking-wider mb-1.5">🔧 주요 작업방법</h3>
+              <p id="workSummary" class="text-xs text-slate-700 leading-relaxed whitespace-pre-line"></p>
+            </div>
+
+            <!-- 3) 중점 안전수칙 (TBM 체크리스트) -->
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider">✅ 중점 안전수칙 (TBM 점검)</h3>
+                <div class="flex items-center gap-2">
+                  <span id="tbmProgressText" class="text-[11px] font-extrabold text-emerald-700">0/0 완료</span>
+                  <button id="resetTbmBtn" type="button" class="text-[10px] font-bold text-slate-400 hover:text-slate-700 underline">초기화</button>
+                </div>
+              </div>
+              <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden mb-2.5">
+                <div id="tbmProgressBar" class="h-full bg-emerald-500 transition-all duration-300" style="width: 0%"></div>
+              </div>
+              <div id="sopChecklist" class="space-y-1.5"></div>
+            </div>
+
+            <!-- 4) 재해 및 아차사고 사례 / 주요 위험요인 -->
+            <div class="bg-amber-50/80 rounded-xl p-3.5 border border-amber-200">
+              <h3 class="text-xs font-bold text-amber-900 uppercase tracking-wider mb-2">⚠️ 재해 · 아차사고 사례 및 위험요인</h3>
+              <ul id="hazardsList" class="space-y-1.5 text-xs text-amber-950 list-disc pl-4"></ul>
+            </div>
+
+            <!-- 5) 이상발생시 조치(LOTO) & 비상구 -->
+            <div class="bg-red-50 rounded-xl p-3.5 border border-red-200">
+              <h3 class="text-xs font-bold text-red-800 uppercase tracking-wider mb-1.5">🚨 이상발생시 조치(LOTO) · 보고체계 &amp; 최근접 비상구</h3>
+              <p id="emergencyText" class="text-xs text-red-900/90 leading-relaxed whitespace-pre-line"></p>
+            </div>
+
+            <!-- 6) 이 구역 빠른 연동 버튼 (AI 카메라 / 종사자 의견) -->
+            <div class="grid grid-cols-2 gap-2 pt-1">
+              <button id="quickZoneAiBtn" type="button"
+                class="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-bold transition">
+                <span>📷</span><span>이 구역 AI 진단</span>
+              </button>
+              <button id="quickZoneFbBtn" type="button"
+                class="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold transition">
+                <span>💬</span><span id="quickZoneFbLabel">구역 의견 남기기</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 관리자 수정 폼 -->
+          <form id="editForm" class="hidden space-y-3.5">
+            <div class="bg-amber-50 border border-amber-200 rounded-xl p-2.5 text-[11px] text-amber-900 font-medium">
+              ✏️ 수정 내용은 브라우저에 즉시 저장되며 상단 <b>[JSON 내보내기]</b>로 백업할 수 있습니다.
+            </div>
+            <div>
+              <label for="editName" class="block text-xs font-bold text-slate-700 mb-1">구역 / 공정명</label>
+              <input id="editName" type="text" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-red-500" />
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label for="editRisk" class="block text-xs font-bold text-slate-700 mb-1">위험 등급</label>
+                <select id="editRisk" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-red-500">
+                  <option value="고위험">고위험</option>
+                  <option value="중위험">중위험</option>
+                  <option value="일반">일반</option>
+                </select>
+              </div>
+              <div>
+                <label for="editEquipment" class="block text-xs font-bold text-slate-700 mb-1">사용 기계·기구</label>
+                <input id="editEquipment" type="text" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-red-500" />
+              </div>
+            </div>
+            <div>
+              <label for="editPpe" class="block text-xs font-bold text-slate-700 mb-1">필수 보호구 (쉼표 구분)</label>
+              <input id="editPpe" type="text" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-red-500" />
+            </div>
+            <div>
+              <label for="editChemicals" class="block text-xs font-bold text-slate-700 mb-1">사용 화학물질 (쉼표 구분, 없으면 비움)</label>
+              <input id="editChemicals" type="text" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-red-500" />
+            </div>
+            <div>
+              <label for="editWork" class="block text-xs font-bold text-slate-700 mb-1">주요 작업방법</label>
+              <textarea id="editWork" rows="4" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs leading-relaxed focus:outline-none focus:ring-2 focus:ring-red-500"></textarea>
+            </div>
+            <div>
+              <label for="editSop" class="block text-xs font-bold text-slate-700 mb-1">중점 안전수칙 (줄바꿈 구분)</label>
+              <textarea id="editSop" rows="5" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs leading-relaxed focus:outline-none focus:ring-2 focus:ring-red-500"></textarea>
+            </div>
+            <div>
+              <label for="editHazards" class="block text-xs font-bold text-slate-700 mb-1">재해·아차사고 사례 및 위험요인 (줄바꿈 구분)</label>
+              <textarea id="editHazards" rows="3" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs leading-relaxed focus:outline-none focus:ring-2 focus:ring-red-500"></textarea>
+            </div>
+            <div>
+              <label for="editEmergency" class="block text-xs font-bold text-slate-700 mb-1">이상발생시 조치(LOTO) &amp; 비상구</label>
+              <textarea id="editEmergency" rows="4" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs leading-relaxed focus:outline-none focus:ring-2 focus:ring-red-500"></textarea>
+            </div>
+            <div class="flex items-center gap-2 pt-2">
+              <button type="submit" class="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold shadow-sm transition">저장하기</button>
+              <button id="cancelEditBtn" type="button" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">취소</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- ==================== TAB 2: AI 위험요소 감지 카메라 ==================== -->
+      <div id="tabContent-ai" class="hidden flex-col flex-1 min-h-0">
+        <div class="p-4 border-b border-slate-200 bg-gradient-to-r from-indigo-50 to-slate-50 shrink-0">
+          <div class="flex items-center gap-2">
+            <span class="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-base shadow-xs">📷</span>
+            <div>
+              <h2 class="text-sm font-extrabold text-slate-900">AI 현장 위험요소 감지 카메라</h2>
+              <p class="text-[11px] text-slate-500">사진을 찍거나 올리면 AI가 위험요소·보호구·개선조치를 진단합니다.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="p-4 overflow-y-auto space-y-4 flex-1">
+          <!-- 촬영 구역 선택 -->
+          <div>
+            <label for="aiZoneSelect" class="block text-xs font-bold text-slate-700 mb-1">촬영 구역 (공정 맞춤 진단)</label>
+            <select id="aiZoneSelect" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              <option value="common">공장 전체 / 공통 구역</option>
+            </select>
+          </div>
+
+          <!-- 촬영 및 업로드 버튼 -->
+          <div class="grid grid-cols-3 gap-2">
+            <label for="aiCameraInput" class="cursor-pointer flex flex-col items-center justify-center gap-1 p-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition text-center">
+              <span class="text-lg leading-none">📸</span>
+              <span>모바일 촬영</span>
+              <input id="aiCameraInput" type="file" accept="image/*" capture="environment" class="hidden" />
+            </label>
+
+            <label for="aiFileInput" class="cursor-pointer flex flex-col items-center justify-center gap-1 p-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-bold transition text-center">
+              <span class="text-lg leading-none">🖼️</span>
+              <span>사진 불러오기</span>
+              <input id="aiFileInput" type="file" accept="image/*" class="hidden" />
+            </label>
+
+            <button id="startWebcamBtn" type="button" class="flex flex-col items-center justify-center gap-1 p-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold transition text-center">
+              <span class="text-lg leading-none">🎥</span>
+              <span>실시간 카메라</span>
+            </button>
+          </div>
+
+          <!-- 실시간 웹캠 프리뷰 영역 -->
+          <div id="liveWebcamWrap" class="hidden rounded-xl overflow-hidden border border-slate-300 bg-black relative">
+            <video id="liveWebcamVideo" autoplay playsinline muted class="w-full max-h-60 object-cover"></video>
+            <div class="p-2.5 bg-slate-900 flex items-center justify-center gap-2">
+              <button id="captureWebcamBtn" type="button" class="flex-1 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition">📸 현재 화면 촬영</button>
+              <button id="stopWebcamBtn" type="button" class="px-3 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-bold transition">닫기</button>
+            </div>
+          </div>
+
+          <!-- 선택된 사진 미리보기 -->
+          <div id="aiImagePreviewWrap" class="hidden space-y-3">
+            <div class="relative rounded-xl overflow-hidden border border-slate-200 bg-slate-900">
+              <img id="aiPreviewImg" src="" alt="현장 촬영 이미지" class="w-full max-h-64 object-contain mx-auto" />
+              <button id="clearAiImageBtn" type="button" title="사진 삭제"
+                class="absolute top-2 right-2 w-7 h-7 rounded-full bg-slate-900/80 hover:bg-red-600 text-white text-sm font-bold flex items-center justify-center transition">&times;</button>
+            </div>
+
+            <div>
+              <label for="aiUserNote" class="block text-xs font-bold text-slate-700 mb-1">추가 확인 요청 (선택)</label>
+              <input id="aiUserNote" type="text" placeholder="예: 정리정돈 상태, 협착 위험, 보호구 착용 여부 위주로 봐줘"
+                class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            </div>
+
+            <button id="analyzeHazardBtn" type="button"
+              class="w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white text-xs sm:text-sm font-extrabold shadow-sm transition flex items-center justify-center gap-2">
+              <span>🤖</span>
+              <span>AI 위험요소 분석 시작</span>
+            </button>
+          </div>
+
+          <!-- 분석 진행 중 로딩 -->
+          <div id="aiLoadingState" class="hidden rounded-2xl border border-indigo-200 bg-indigo-50/70 p-5 text-center space-y-2.5">
+            <div class="w-9 h-9 mx-auto border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin"></div>
+            <p class="text-xs font-bold text-indigo-900">AI가 현장 사진의 위험요소를 정밀 분석 중입니다...</p>
+            <p class="text-[11px] text-indigo-700/80">기계 협착 · 전도/낙하 · 정리정돈 · 필수 보호구 기준을 점검하고 있습니다.</p>
+          </div>
+
+          <!-- 분석 오류 안내 -->
+          <div id="aiErrorBox" class="hidden rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-800 space-y-1">
+            <p class="font-bold">⚠️ AI 분석을 완료하지 못했습니다.</p>
+            <p id="aiErrorText" class="text-[11px] text-red-700"></p>
+          </div>
+
+          <!-- AI 분석 결과 카드 -->
+          <div id="aiResultContainer" class="hidden space-y-3.5">
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-extrabold text-slate-800">🔎 AI 안전 진단 요약</span>
+                <span id="aiOverallRiskBadge" class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold"></span>
+              </div>
+              <p id="aiSummaryText" class="text-xs text-slate-700 leading-relaxed"></p>
+            </div>
+
+            <div>
+              <h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">⚠️ 발견된 위험요소 및 즉시 조치</h3>
+              <div id="aiHazardsList" class="space-y-2"></div>
+            </div>
+
+            <div>
+              <h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">🛡️ 권장 필수 보호구</h3>
+              <div id="aiPpeList" class="flex flex-wrap gap-1.5"></div>
+            </div>
+
+            <div class="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
+              <h3 class="text-[11px] font-bold text-emerald-800 mb-1">✅ 양호 사항 및 추가 확인 포인트</h3>
+              <p id="aiGoodPointsText" class="text-xs text-emerald-900 leading-relaxed"></p>
+            </div>
+
+            <button id="sendAiToFeedbackBtn" type="button"
+              class="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs transition flex items-center justify-center gap-1.5">
+              <span>💬</span>
+              <span>이 분석 결과로 종사자 위험신고 바로 등록하기</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== TAB 3: 종사자 의견 청취함 ==================== -->
+      <div id="tabContent-feedback" class="hidden flex-col flex-1 min-h-0">
+        <div class="p-4 border-b border-slate-200 bg-gradient-to-r from-emerald-50 to-slate-50 shrink-0">
+          <div class="flex items-center gap-2">
+            <span class="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-base shadow-xs">💬</span>
+            <div>
+              <h2 class="text-sm font-extrabold text-slate-900">종사자 의견 · 위험신고 청취함</h2>
+              <p class="text-[11px] text-slate-500">아차사고, 위험요인, 작업환경 개선 의견을 자유롭게 남겨주세요.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="p-4 overflow-y-auto space-y-4 flex-1">
+          <!-- 의견 등록 폼 -->
+          <form id="feedbackForm" class="bg-slate-50 rounded-2xl border border-slate-200 p-3.5 space-y-3">
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label for="fbZoneSelect" class="block text-[11px] font-bold text-slate-700 mb-1">해당 구역</label>
+                <select id="fbZoneSelect" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                  <option value="common">공장 전체 / 공통 구역</option>
+                </select>
+              </div>
+              <div>
+                <label for="fbCategory" class="block text-[11px] font-bold text-slate-700 mb-1">의견 구분</label>
+                <select id="fbCategory" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                  <option value="위험요인 신고">🚨 위험요인 신고</option>
+                  <option value="아차사고 제보">⚡ 아차사고 제보</option>
+                  <option value="개선 제안">💡 개선 제안</option>
+                  <option value="보호구·설비 요청">🛡️ 보호구·설비 요청</option>
+                  <option value="기타 의견">📝 기타 의견</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label for="fbAuthor" class="block text-[11px] font-bold text-slate-700 mb-1">작성자 (익명 가능)</label>
+              <input id="fbAuthor" type="text" placeholder="성명 또는 소속 (미입력 시 '익명 종사자')"
+                class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+            </div>
+
+            <div>
+              <label for="fbContent" class="block text-[11px] font-bold text-slate-700 mb-1">의견 및 위험 상황 내용 <span class="text-red-500">*</span></label>
+              <textarea id="fbContent" rows="3" required placeholder="현장에서 발견한 위험요소, 아차사고, 불편사항이나 개선 아이디어를 입력해 주세요."
+                class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs leading-relaxed focus:outline-none focus:ring-2 focus:ring-emerald-500"></textarea>
+            </div>
+
+            <!-- 사진 첨부 (선택) -->
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="flex items-center gap-2">
+                <label for="fbPhotoInput" class="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold transition">
+                  <span>📎</span><span>현장 사진 첨부</span>
+                  <input id="fbPhotoInput" type="file" accept="image/*" class="hidden" />
+                </label>
+                <div id="fbPhotoPreviewWrap" class="hidden items-center gap-1.5 bg-white border border-slate-200 rounded-lg p-1 pr-2">
+                  <img id="fbPhotoPreview" src="" alt="첨부 미리보기" class="w-8 h-8 rounded object-cover" />
+                  <span class="text-[10px] font-semibold text-slate-600">첨부됨</span>
+                  <button id="clearFbPhotoBtn" type="button" class="text-slate-400 hover:text-red-600 font-bold text-xs ml-0.5">&times;</button>
+                </div>
+              </div>
+
+              <button type="submit" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs transition">
+                의견 등록하기
+              </button>
+            </div>
+          </form>
+
+          <!-- 의견 필터 바 -->
+          <div class="flex items-center justify-between gap-2 flex-wrap border-b border-slate-200 pb-2">
+            <div class="flex items-center gap-1.5">
+              <button type="button" id="fbFilterAllBtn" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-900 text-white transition">전체 보기</button>
+              <button type="button" id="fbFilterZoneBtn" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 transition">선택 구역만</button>
+            </div>
+            <span id="fbListSummary" class="text-[11px] font-semibold text-slate-500">총 0건</span>
+          </div>
+
+          <!-- 등록된 종사자 의견 목록 -->
+          <div id="feedbackList" class="space-y-2.5"></div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- 첨부 사진 확대 모달 -->
+  <div id="photoModal" class="hidden fixed inset-0 z-50 bg-slate-900/85 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="relative max-w-2xl w-full bg-white rounded-2xl overflow-hidden shadow-2xl">
+      <div class="px-4 py-2.5 bg-slate-900 text-white flex items-center justify-between">
+        <span id="photoModalTitle" class="text-xs font-bold">현장 첨부 사진</span>
+        <button id="closePhotoModalBtn" type="button" class="text-slate-300 hover:text-white text-lg font-bold leading-none">&times;</button>
+      </div>
+      <div class="bg-slate-950 p-2 flex items-center justify-center">
+        <img id="photoModalImg" src="" alt="확대 사진" class="max-h-[75vh] w-auto object-contain rounded" />
+      </div>
+    </div>
+  </div>
+
+  <!-- 토스트 알림 -->
+  <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs sm:text-sm font-semibold px-4 py-2.5 rounded-xl shadow-lg border border-slate-700"></div>
+
+  <!-- ==================== JavaScript ==================== -->
+  <script>
+    const STORAGE_KEY = 'namgi_safety_map_v5_sop_260406';
+    const FEEDBACK_STORAGE_KEY = 'namgi_safety_feedback_v1';
+    const GEMINI_API_KEY = ''; // 실행 환경에서 자동 주입됩니다
+
+    // ---------------------------------------------------------
+    // 1. 보호구 아이콘 매핑 & CNC #6~#13 실제 3-3-2 도면 배치 좌표
+    // ---------------------------------------------------------
+    const PPE_ICONS = {
+      '방진마스크': '😷',
+      '방독마스크': '🧪',
+      '보안경': '🥽',
+      '고글': '🥽',
+      '귀마개': '🎧',
+      '안전화': '🥾',
+      '안전모': '⛑️',
+      '면장갑': '🧤',
+      '토시(반팔시)': '🦾',
+      '모자': '🧢'
+    };
+
+    const CNC_DETAILS = [
+      { num: 6,  x: 658, y: 120, w: 96, h: 98, area: '가공공정 상단 좌측' },
+      { num: 7,  x: 786, y: 120, w: 96, h: 98, area: '가공공정 상단 중앙' },
+      { num: 8,  x: 906, y: 120, w: 96, h: 98, area: '가공공정 상단 우측' },
+      { num: 9,  x: 658, y: 246, w: 96, h: 98, area: '가공공정 중단 좌측' },
+      { num: 10, x: 786, y: 246, w: 96, h: 98, area: '가공공정 중단 중앙' },
+      { num: 11, x: 906, y: 246, w: 96, h: 98, area: '가공공정 중단 우측' },
+      { num: 12, x: 658, y: 390, w: 96, h: 98, area: '가공공정 하단 좌측' },
+      { num: 13, x: 786, y: 390, w: 96, h: 98, area: '가공공정 하단 우측' }
+    ];
+
+    // ---------------------------------------------------------
+    // 2. 안전작업절차서 PDF (SL-SAF-04, 삼구엘에스 IP 생산팀) 실데이터
+    //    ※ 현장 기준 반영: 접착 1라인 = 2차 접착(Top), 접착 2라인 = 1차 접착(Bottom)
+    // ---------------------------------------------------------
+    const COMMON_LOTO_REPORT =
+      '[LOTO 작업 절차]\n' +
+      '설비 전원차단 준비 → 운전정지·전원차단 → 잔류전원 확인 및 LOTO 조치 → 정지 확인 후 책임자 지시에 따라 수리/보수 → 주변 안전 확인 → LOTO 조치자 직접 해제 → 재가동 복귀\n' +
+      '※ 직접 설비작업 불가 시 가동 정지 후 공무팀 또는 설비업체 연락\n' +
+      '[이상발생 보고] 작업담당자 → 관리감독자 → 안전관리자 → 안전보건관리책임자';
+
+    const CNC_SHARED_WORK =
+      '1. CNC 가공 테이블에 제품 셋팅 (기준선 일치 작업)\n' +
+      '2. 제품 Type 및 프로그램 상태 확인 후 프로그램 작동\n' +
+      '3. 가공 완료 후 표면 분진 제거 (Cleaning 작업)\n' +
+      '4. 조방 이동 후 기본 치수·육안 검사 (Type 오가공 여부 확인) → 라벨 부착 후 마감 이동\n' +
+      '※ 청소작업 6단계(필수): ① 동작정지·전원차단 → ② 시동키 분리·열쇠함 보관 → ③ LOTO표지 오퍼레이터 전면 부착 → ④ 스크랩·분진 집진기 쪽 청소 → ⑤ 주변 및 작업자 유무 확인 → ⑥ 설치자 LOTO 직접 해제 및 감독자 보고 후 재가동';
+
+    const CNC_SHARED_SOP = [
+      '지정 보호구 착용 (방진마스크, 보안경/고글, 귀마개, 안전화, 면장갑, 반팔시 토시)',
+      '현장 정리정돈 철저 (스크랩·분진 즉시 제거)',
+      '지게차 포크 지상 20cm 이상 상승 운전 금지 / 주차 시 포크 바닥 하강',
+      '지게차 주행속도 10km/h 이하 준수 및 후진 시 후방 확인·서행',
+      '컨베이어 적재 시 편심·낙하 위험 확인 및 목적 외 사용 금지',
+      '기계 완전 정지 전 자리 이동 금지 (움직이는 기계 방치 금지)',
+      '고장 설비는 「고장·사용금지」 표지판 부착 및 내부 작업 시 반드시 정지·LOTO',
+      '충분한 수량의 적응 소화기 비치 확인'
+    ];
+
+    const CNC_SHARED_HAZARDS = [
+      '🚨 [실제재해] 기계를 정지하지 않고 내부로 들어가 다친 재해',
+      '장비 청소 및 정비 시 기계부와의 충돌',
+      '정비 중 기계 오작동으로 인한 절단·협착',
+      '작업장 주변 장애물로 인한 충돌·협착'
+    ];
+
+    const DEFAULT_SAFETY_DATA = {
+      bonding1: {
+        name: '접착 1라인 (2차 접착 · Top)',
+        color: '#f59e0b',
+        risk: '고위험',
+        docMeta: '문서번호 SL-SAF-04 · 2차 접착(Top) · 제정 2022.12.01 (Rev.0)',
+        equipment: 'GLUE M/C, 컨베이어 벨트, 이재기, 집진기, 지게차, 대차레일, 전자레인지',
+        chemicals: ['PU 5400 (경화제)', 'PU 8202 (주제)', 'SC-6000DJI (세척제)'],
+        ppe: ['방진마스크', '방독마스크', '보안경', '귀마개', '안전화', '면장갑', '모자', '토시(반팔시)'],
+        work:
+          '1. 합격 자재(Plywood, R-PUF, RSB) 준비 및 Plywood PU Glue 도포\n' +
+          '2. 실명제 스탬핑 후 준비된 조방에 적재\n' +
+          '3. Foam에 PU Glue 도포 후 적재된 Plywood 위에 부착\n' +
+          '4. Glue 도포된 Foam 위에 Bottom Panel 부착 및 보호용 비닐 씌움\n' +
+          '5. 반복작업으로 5단(400t 기준) 적재 후 식별표 부착 → 프레스실 이송\n' +
+          '6. 해당 자재 및 작업 Data 전산화기기 입력',
+        sop: [
+          '지정 보호장구 착용 (면장갑, 마스크, 모자, 반팔시 토시 / 보안경·귀마개·안전화)',
+          '현장 정리정돈 철저 및 적응 소화기 비치 상태 확인',
+          '이재기 급격한 권상·권하 금지 및 제한하중 초과 인양 금지(로프 상태 확인)',
+          '작업 시작 전 이재기 고장 유무 확인 및 필히 시운전 실시',
+          '컨베이어 운반물 편심 적재 금지, 낙하 위험 확인 및 목적 외 사용 금지',
+          '세척실 이용 시 반드시 방독마스크와 장갑 착용 후 작업',
+          '화학물질(PU 5400/8202, 세척제) 유출 대비 흡착포·회수 장비 확인'
+        ],
+        hazards: [
+          '컨베이어 사이로 이동 시 협착 위험',
+          '설비 작동 상태 확인 불가에 따른 협착 위험',
+          '대차레일에 발 걸림으로 인한 전도 및 협착 위험',
+          '접착제(이소시아네이트 경화제)·세척제 유출 및 증기 흡입'
+        ],
+        emergency:
+          '• 화학물질 유출 시 흡착포·회수·중화 조치 (오염 원료는 지정폐기물 처리)\n' +
+          '• 최근접 비상구: 접착 1라인 우측 프레스실 경계 비상구(2개소) 또는 좌측 화장실 통로 비상구\n' +
+          COMMON_LOTO_REPORT
+      },
+      bonding2: {
+        name: '접착 2라인 (1차 접착 · Bottom)',
+        color: '#3b82f6',
+        risk: '고위험',
+        docMeta: '문서번호 SL-SAF-04 · 1차 접착(Bottom) · 제정 2022.12.01 (Rev.0)',
+        equipment: 'GLUE M/C, 컨베이어 벨트, 이재기, 집진기, 지게차, 대차레일, 전자레인지',
+        chemicals: ['PU 5400 (경화제)', 'PU 8202 (주제)', 'SC-6000DJI (세척제)'],
+        ppe: ['방진마스크', '방독마스크', '보안경', '귀마개', '안전화', '면장갑', '모자', '토시(반팔시)'],
+        work:
+          '1. 합격 자재(Plywood, R-PUF, RSB) 준비 및 Plywood PU Glue 도포\n' +
+          '2. 실명제 스탬핑 후 준비된 조방에 적재\n' +
+          '3. Foam에 PU Glue 도포 후 적재된 Plywood 위에 부착\n' +
+          '4. Glue 도포된 Foam 위에 RSB 부착 및 보호용 비닐 씌움\n' +
+          '5. 반복작업으로 7단(400t 기준) 적재 후 식별표 부착 → 프레스실 이송\n' +
+          '6. 전산화기기 Data 입력 / Bottom pressing 완료 후 육안·사운드 test 실시',
+        sop: [
+          '지정 보호장구 착용 (면장갑, 마스크, 모자, 반팔시 토시 / 보안경·귀마개·안전화)',
+          '현장 정리정돈 철저 및 적응 소화기 비치 상태 확인',
+          '이재기 급격한 권상·권하 금지 및 제한하중 초과 인양 금지(로프 상태 확인)',
+          '작업 시작 전 이재기 고장 유무 확인 및 필히 시운전 실시',
+          '컨베이어 운반물 편심 적재 금지, 낙하 위험 확인 및 목적 외 사용 금지',
+          '세척실 이용 시 반드시 방독마스크와 장갑 착용 후 작업',
+          '방화셔터(상단 2연·우측 수직) 하부 자재 적치 금지 확인'
+        ],
+        hazards: [
+          '컨베이어 사이로 이동 시 협착 위험',
+          '작동 상태 확인 불가에 따른 협착 위험',
+          '대차레일에 발 걸림으로 인한 협착 및 전도 위험',
+          '화학물질(PU 주제·경화제·세척제) 누출 및 피부·호흡기 노출'
+        ],
+        emergency:
+          '• 화학물질 유출 시 흡착포·회수·중화 조치 (오염 원료는 폐기물 처리)\n' +
+          '• 최근접 비상구: 좌측 외벽 비상구(스피드도어 경유) 또는 우측 하단 자재보관장 옆 남쪽 비상구\n' +
+          COMMON_LOTO_REPORT
+      },
+      surface_inspect: {
+        name: '면검사 구역',
+        color: '#65a30d',
+        risk: '일반',
+        docMeta: 'SL-SAF-04 연동 · 1차 접착(육안·사운드 Test) 및 FP 검사 안전수칙',
+        equipment: '컨베이어, 사운드 테스트봉, 검사 조명, 대차',
+        chemicals: [],
+        ppe: ['방진마스크', '보안경', '귀마개', '안전화', '면장갑', '토시(반팔시)'],
+        work:
+          '1. 접착 및 프레스 공정 전·후 판넬 표면 육안 검사 실시\n' +
+          '2. Plywood & RSB 접착 상태 및 들뜸·Damage 여부 확인(사운드 Test)\n' +
+          '3. 불량 및 오염 판넬 식별 표시 후 재작업/보수 구역 이송',
+        sop: [
+          '지정 보호구(방진마스크, 보안경, 귀마개, 안전화, 면장갑) 착용',
+          '컨베이어 사이로 무단 횡단 금지 및 운반물 편심·낙하 위험 확인',
+          '정확한 수공구 사용 (손잡이 없는 날카로운 도구 사용 금지)',
+          '검사 구역 바닥 정리정돈 및 인접 방화셔터 하부 적치 금지',
+          '인근 적응 소화기 위치 및 작동 상태 확인'
+        ],
+        hazards: [
+          '컨베이어 사이 이동 및 오조작으로 인한 협착·충돌',
+          '판넬 모서리 취급 시 손 베임 및 낙하 타박',
+          '인접 대차레일 및 이재기 이동 동선 간섭'
+        ],
+        emergency:
+          '• 최근접 비상구: 면검사 바로 하단 좌측·우측 비상구 → 좌측 외벽 또는 자재보관장 우측 비상구로 탈출\n' +
+          COMMON_LOTO_REPORT
+      },
+      press: {
+        name: '프레스실 (프레스 #1~#11 통합)',
+        color: '#64748b',
+        risk: '고위험',
+        docMeta: '문서번호 SL-SAF-04 · Panel Pressing · 제정 2022.12.01 (Rev.0)',
+        equipment: 'Press (#1~#11), 대차레일, Turn over(반전기), 숙성라인',
+        chemicals: [],
+        ppe: ['방진마스크', '보안경', '귀마개', '안전화', '면장갑', '토시(반팔시)'],
+        work:
+          '1. 프레스 상판 이물질 여부 확인\n' +
+          '2. 1차(또는 2차) 접착 완료 제품 프레스 진입 시 Pressing 압력표 참조하여 가압\n' +
+          '3. 가압 완료 후 숙성라인으로 이동하여 24hr 숙성\n' +
+          '4. 가압 완료 Press 오염 여부 점검 및 점검표 기록 (오염 시 즉시 클리닝)\n' +
+          '5. 숙성 완료 후 가공공정으로 이송',
+        sop: [
+          '지정 보호구 착용 (방진마스크, 보안경, 귀마개, 안전화, 면장갑, 반팔시 토시)',
+          '프레스 상판 이물질 확인 및 청소 시 반드시 정지·LOTO 이행',
+          '컨베이어 운반물 편심 적재 금지, 낙하 위험 확인 및 목적 외 사용 금지',
+          '프레스 하부 및 주변 유압유(Oil leak) 누유 여부 수시 점검·즉시 제거',
+          '현장 정리정돈 철저 및 충분한 수량의 적응 소화기 비치 확인'
+        ],
+        hazards: [
+          '프레스·반전기 오조작으로 인한 중대 협착 위험',
+          '제품 적재 상태 불량에 따른 낙하 및 협착 위험',
+          '유압 Oil leak 발생 시 바닥 미끄러짐으로 인한 전도 사고',
+          '중앙 대차레일 이동 구간 충돌·협착 위험'
+        ],
+        emergency:
+          '• 유압 오일 누유 시 즉시 가동 중지·흡착포 제거 후 공무팀 점검 요청\n' +
+          '• 최근접 비상구: 프레스실 좌측 벽 비상구(2개소), 하단 방화셔터 옆 비상구, 상단 복도 경유 북쪽 비상구\n' +
+          COMMON_LOTO_REPORT
+      },
+      machining: {
+        name: '가공공정 (Panel 가공 · CNC #6~#13)',
+        color: '#ea580c',
+        risk: '고위험',
+        docMeta: '문서번호 SL-SAF-04 · Panel 가공 · 개정 2022.12.26 (Rev.3)',
+        equipment: 'CNC (#6~#13), 이재기, 집진기, 컨베이어, 지게차',
+        chemicals: [],
+        ppe: ['방진마스크', '보안경', '귀마개', '안전화', '면장갑', '토시(반팔시)'],
+        work: CNC_SHARED_WORK,
+        sop: CNC_SHARED_SOP,
+        hazards: CNC_SHARED_HAZARDS,
+        emergency:
+          '• 운전 중 이상 발생 시 즉시 정지 스위치 차단 → 고장 수리 후 재가동 (내부 진입 시 100% 정지·LOTO 필수)\n' +
+          '• 최근접 비상구: 상단 외벽 비상구(2개소), 하단 수평벽 비상구(3개소) → 하단 외벽 비상구\n' +
+          COMMON_LOTO_REPORT
+      },
+      hole_machine: {
+        name: '홀전용기 (스터드홀 가공)',
+        color: '#2563eb',
+        risk: '고위험',
+        docMeta: '문서번호 SL-SAF-04 · 스터드홀 가공 · 제정 2022.12.01 (Rev.0)',
+        equipment: 'CNC(홀전용기), 이재기, 집진기, 컨베이어, 지게차',
+        chemicals: [],
+        ppe: ['방진마스크', '보안경', '귀마개', '안전화', '면장갑', '토시(반팔시)'],
+        work:
+          '1. CNC(홀전용기) 가공 테이블에 제품 셋팅 (기준선 일치 작업)\n' +
+          '2. 제품 Type 확인 및 가공 프로그램 상태 확인 후 작동\n' +
+          '3. 가공 완료 후 표면 분진 제거 (Cleaning 작업)\n' +
+          '4. 조방 이동 후 기본 치수·육안 검사(Type 오가공 여부) → 라벨 부착 후 마감 이동',
+        sop: [
+          '지정 보호구 착용 (방진마스크, 보안경/고글, 귀마개, 안전화, 면장갑, 반팔시 토시)',
+          '현장 정리정돈 철저 및 적응 소화기 비치 확인',
+          '지게차 포크 20cm 이상 상승 운전 금지, 주차 시 하강, 속도 10km/h 이하·후진 서행',
+          '컨베이어 편심 적재 금지, 낙하 위험 확인 및 목적 외 사용 금지',
+          '움직이는 기계 방치 금지 (완전 정지 후 이동) 및 고장 시 「고장·사용금지」 표지 부착',
+          '기계 내부 작업 시 반드시 전원 차단 및 LOTO 조치 후 진입'
+        ],
+        hazards: [
+          '장비 청소 및 정비 시 기계부와의 충돌',
+          '정비 중 기계 작동으로 인한 절단·협착',
+          '작업장 주변 장애물로 인한 충돌·협착'
+        ],
+        emergency:
+          '• 운전 중 이상 발생 시 스위치 즉시 차단 후 수리, 내부 작업 전 반드시 정지·LOTO\n' +
+          '• 최근접 비상구: 홀전용기 바로 상단 외벽 비상구 (북측 탈출)\n' +
+          COMMON_LOTO_REPORT
+      },
+      finish_assembly: {
+        name: '마감조립 (FP마감 · 조립)',
+        color: '#1e293b',
+        risk: '중위험',
+        docMeta: '문서번호 SL-SAF-04 · FP마감(조립&검사&포장) · 제정 2022.12.01 (Rev.0)',
+        equipment: '컨베이어, 집진기, 반전기, 이재기, 지게차, 샌딩기·수공구',
+        chemicals: [],
+        ppe: ['방진마스크', '보안경', '귀마개', '안전화', '면장갑', '토시(반팔시)'],
+        work:
+          '1. 가공 완료 제품을 Cleaning room 내에서 Cleaning 실시\n' +
+          '2. Plywood 표면 및 제품 모서리 부위 샌딩 (RSB 모서리 R5 라운드 처리)\n' +
+          '3. Anchor Strip & NMI 체결 실시\n' +
+          '4. Plywood 표면에 Type 및 Serial No. Marking 실시\n' +
+          '5. Cleaning M/C 투입하여 분진 제거 후 검사 구역 이송',
+        sop: [
+          '지정 보호구 착용 (방진마스크, 보안경, 귀마개, 안전화, 면장갑, 반팔시 토시)',
+          '현장 정리정돈 철저 및 집진기 주변 절대 금연(화재 예방)·소화기 비치 확인',
+          '정확한 수공구 사용 (손잡이 없는 날카로운 도구 사용 금지, 목적 외 사용 금지)',
+          '컨베이어 운반물 편심 적재 금지 및 낙하 위험 확인',
+          '지게차 포크 20cm 미만 유지, 주차 시 하강, 10km/h 이하 서행·후진 주시'
+        ],
+        hazards: [
+          '🚨 [실제재해] 수공구를 잘못 사용하여 다친 재해',
+          '컨베이어 사이로 이동 시 협착 및 오조작 충돌·협착',
+          '지게차 규정속도 미준수에 따른 충돌',
+          '집진기 주변 흡연 및 분진 축적으로 인한 화재 위험'
+        ],
+        emergency:
+          '• 집진기·분진 화재 시 즉시 인근 소화기/소화전 초기 진화 및 비상 대피\n' +
+          '• 최근접 비상구: 마감조립 좌측 통로 → 상단 우측 외벽 비상구 또는 하단 우측 외벽 비상구\n' +
+          COMMON_LOTO_REPORT
+      },
+      inspection: {
+        name: '검사 구역 (FP 검사)',
+        color: '#16a34a',
+        risk: '일반',
+        docMeta: '문서번호 SL-SAF-04 · FP 검사 · 제정 2022.12.01 (Rev.0)',
+        equipment: '컨베이어, 암실 조명, 반전기(Turn over), 치수 측정구',
+        chemicals: [],
+        ppe: ['방진마스크', '보안경', '귀마개', '안전화', '면장갑', '토시(반팔시)'],
+        work:
+          '1. 검사 대상 제품 도면 확인 (가공 타입 및 치수 등)\n' +
+          '2. 판넬 타입·S/N 마킹 및 Plywood·RSB 표면·접착상태·Damage 검사\n' +
+          '3. Stud hole 내부 검사 및 A/S NMI 체결상태 검사\n' +
+          '4. 암실 검사(오염 상태) 및 클리닝 상태·사운드 테스트 실시\n' +
+          '5. Turn over 후 Back Plywood 사운드 테스트 → 성적서 기입 및 합격 도장',
+        sop: [
+          '지정 보호구 착용 (방진마스크, 보안경, 귀마개, 안전화, 면장갑, 반팔시 토시)',
+          '현장 정리정돈 철저 및 충분한 수량의 적응 소화기 비치 확인',
+          '컨베이어 운반물 편심·낙하 위험 확인 및 목적 외 사용 금지',
+          '컨베이어 사이로 무단 이동 금지 및 반전기 작동 시 안전거리 유지',
+          '정확한 수공구 사용 (손잡이 없는 날카로운 도구 사용 금지)'
+        ],
+        hazards: [
+          '컨베이어 사이로 이동 시 협착 위험',
+          '설비 오조작으로 인한 충돌 및 협착',
+          '암실 구역 조도 저하에 따른 발 걸림·전도 주의'
+        ],
+        emergency:
+          '• 최근접 비상구: 검사 구역 좌측 복도 → 하단 우측 외벽 비상구 (소화전 인접)\n' +
+          COMMON_LOTO_REPORT
+      },
+      packaging: {
+        name: '마감포장 (FP마감 · 포장)',
+        color: '#b91c1c',
+        risk: '중위험',
+        docMeta: '문서번호 SL-SAF-04 · FP마감(포장 파트) · 제정 2022.12.01 (Rev.0)',
+        equipment: '랩핑기, 컨베이어, 지게차, 반전기, 집진기, 이재기',
+        chemicals: [],
+        ppe: ['방진마스크', '보안경', '귀마개', '안전화', '면장갑', '토시(반팔시)'],
+        work:
+          '1. Turn over 후 Back Plywood 최종 검사(Sound Test) 및 모서리 샌딩\n' +
+          '2. 제품 사이 방습제 삽입 (3단: 3개 / 4단: 4개)\n' +
+          '3. 종이각대 쓸림 방지를 위해 상부 비닐 길이를 충분히 확보하여 랩핑 포장\n' +
+          '4. 지게차 출하 적재 및 현장 정리정돈',
+        sop: [
+          '지정 보호구 착용 (방진마스크, 보안경, 귀마개, 안전화, 면장갑, 반팔시 토시)',
+          '지게차 포크 20cm 미만 주행, 주차 시 바닥 하강, 속도 10km/h 이하·후진 서행',
+          '랩핑기 회전부 접근 금지 및 비닐 교체 시 반드시 설비 정지',
+          '손잡이 없는 커터칼·날카로운 도구 사용 금지 및 수공구 목적 외 사용 금지',
+          '컨베이어 편심·낙하 위험 확인 및 집진기·포장재 주변 절대 금연(소화기 비치)'
+        ],
+        hazards: [
+          '🚨 [실제재해] 수공구(커터칼 등) 오사용으로 인한 베임 재해',
+          '지게차 규정속도 미준수 및 출하 동선 충돌',
+          '컨베이어·랩핑기 오조작으로 인한 협착·말림',
+          '비닐·종이각대·집진기 주변 흡연 시 대형 화재 위험'
+        ],
+        emergency:
+          '• 포장재 화재 시 좌측 소화전 및 인근 소화기로 즉시 진화·대피\n' +
+          '• 최근접 비상구: 마감포장 좌측 하단 외벽 비상구(2개소)\n' +
+          COMMON_LOTO_REPORT
+      },
+      wood_injection: {
+        name: '목취 - 인젝션키 접착 (PDF 수록)',
+        color: '#0d9488',
+        risk: '중위험',
+        docMeta: '문서번호 SL-SAF-04 (Page 8) · 목취 인젝션키 접착 · 제정 2022.12.01 (Rev.0)',
+        equipment: '지게차, Spatula, 간격 치구, 샌딩기',
+        chemicals: ['접착 Glue'],
+        ppe: ['방진마스크', '보안경', '귀마개', '안전화', '면장갑', '토시(반팔시)'],
+        work:
+          '1. 작업 제품 도면 확인 (인젝션키 방향 및 홀 개수)\n' +
+          '2. 인젝션키 높이와 판넬 가공 깊이 확인 후 가조립하여 단차 확인\n' +
+          '3. 인젝션키에 Spatula로 Glue 균일 도포 → 부착 및 간격 치구 삽입\n' +
+          '4. 인젝션키 가압 및 경화 완료 후 단차 확인 (필요 시 샌딩)',
+        sop: [
+          '지정 보호구 착용 (방진마스크, 보안경, 귀마개, 안전화, 면장갑, 반팔시 토시)',
+          '현장 정리정돈 철저 및 충분한 적응 소화기 비치 확인',
+          '지게차 포크 20cm 미만 운전, 주차 시 바닥 하강, 속도 10km/h 이하·후진 서행',
+          '정확한 도구 사용 및 손잡이 없는 날카로운 도구 사용 금지',
+          '작업장 주변 절대 금연 (화재 예방)'
+        ],
+        hazards: [
+          '지게차 규정속도 미준수에 따른 충돌 위험',
+          '작업장 주변 흡연으로 인한 화재 위험',
+          '수공구 및 샌딩 작업 시 베임·분진 흡입'
+        ],
+        emergency:
+          '• 비정상 사항 발생 시 즉시 작업 중지 및 관리감독자 연락\n' +
+          COMMON_LOTO_REPORT
+      },
+      wood_saw: {
+        name: '목취 - 둥근톱 시편 제작 (PDF 수록)',
+        color: '#be123c',
+        risk: '고위험',
+        docMeta: '문서번호 SL-SAF-04 (Page 9) · 목취 둥근톱 · 제정 2022.12.01 (Rev.0)',
+        equipment: '둥근톱 (원형톱)',
+        chemicals: [],
+        ppe: ['방진마스크', '보안경', '귀마개', '안전화'],
+        work:
+          '1. 작업 전 지정 보호구 착용 및 원형톱 고정상태·톱날 파손·안전장치 상태 확인\n' +
+          '2. 스위치 작동 및 공회전 시 원형톱 작동상태 이상 여부 확인\n' +
+          '3. 시편 규격에 맞게 가공물을 점진적으로 접촉시켜 시편 제작\n' +
+          '4. 작업 종료 후 전원 차단·완전 정지 확인 뒤 스크랩을 대차에 수거·청소',
+        sop: [
+          '사용 전 기계·톱날 파손·안전장치(덮개·반발예방장치) 점검 및 시운전 필수',
+          '기계 평탄 위치 견고 고정 및 가공 중 얼굴을 기계에 접근시키지 말 것',
+          '가공물은 급격한 충격을 피하고 점진적으로 접촉시킬 것',
+          '움직이는 기계를 방치하고 자리 이동 절대 금지 (완전 정지 후 이동)',
+          '사용 후 바닥 폼 분진가루 즉시 청소·정리정돈 및 적응 소화기 비치',
+          '손잡이 없는 날카로운 도구·용도 외 수공구 사용 금지'
+        ],
+        hazards: [
+          '바닥에 흩어진 폼 분진가루로 인해 미끄러져 넘어질 위험',
+          '회전 원형톱날 접촉에 따른 심각한 절단 위험 (면장갑 말림 주의)',
+          '작업장 주변 흡연으로 인한 분진 화재 위험'
+        ],
+        emergency:
+          '• 이상 진동·소음 시 즉시 전원 차단 후 정지 상태에서만 점검·수리\n' +
+          COMMON_LOTO_REPORT
+      }
+    };
+
+    // CNC #6 ~ #13 개별 호기 데이터 자동 생성
+    CNC_DETAILS.forEach(item => {
+      DEFAULT_SAFETY_DATA[`cnc${item.num}`] = {
+        name: `CNC #${item.num} 호기 (${item.area})`,
+        color: '#ea580c',
+        risk: '고위험',
+        docMeta: `문서번호 SL-SAF-04 · Panel 가공 (Rev.3) · 개별 호기 #${item.num}`,
+        equipment: `CNC #${item.num}, 이재기, 집진기, 컨베이어, 지게차`,
+        chemicals: [],
+        ppe: ['방진마스크', '보안경', '귀마개', '안전화', '면장갑', '토시(반팔시)'],
+        work: CNC_SHARED_WORK,
+        sop: CNC_SHARED_SOP,
+        hazards: CNC_SHARED_HAZARDS,
+        emergency:
+          `• CNC #${item.num} 운전 중 이상 시 즉시 비상정지 차단, 내부 진입·청소 시 6단계 LOTO 필수\n` +
+          `• 최근접 비상구: ${item.num <= 8 ? '가공공정 북쪽 외벽 비상구(2개소)' : '가공공정 하단 수평벽 비상구 → 남쪽 외벽 비상구'}\n` +
+          COMMON_LOTO_REPORT
+      };
+    });
+
+    // ---------------------------------------------------------
+    // 3. 안전·비상설비 마커 좌표 (실제 도면 및 자재보관장 우측 3개 비상구 반영)
+    // ---------------------------------------------------------
+    const SAFETY_MARKERS = {
+      extinguishers: [
+        { x: 90,  y: 54,  loc: '접착 1라인 상단 좌측' },
+        { x: 158, y: 54,  loc: '접착 1라인 상단 중앙' },
+        { x: 404, y: 54,  loc: '프레스실 상단 좌측' },
+        { x: 598, y: 54,  loc: '대차레일 상단 입구' },
+        { x: 892, y: 54,  loc: '가공공정 상단 우측' },
+        { x: 1018,y: 88,  loc: '가공-마감 상단 통로(1)' },
+        { x: 1018,y: 108, loc: '가공-마감 상단 통로(2)' },
+        { x: 30,  y: 266, loc: '접착제 보관함 하단' },
+        { x: 302, y: 294, loc: '접착 1라인 우측 하단' },
+        { x: 112, y: 368, loc: '접착 2라인 좌상단' },
+        { x: 242, y: 362, loc: '면검사 좌측' },
+        { x: 300, y: 392, loc: '접착 2라인 상단 중앙' },
+        { x: 360, y: 374, loc: '프레스실 하단 좌측' },
+        { x: 454, y: 374, loc: '프레스실 하단 중앙' },
+        { x: 454, y: 416, loc: '화물용 엘리베이터 좌측' },
+        { x: 116, y: 518, loc: '화장실 우측 통로' },
+        { x: 206, y: 564, loc: '접착 2라인 하단 좌측' },
+        { x: 308, y: 564, loc: '접착 2라인 하단 우측' },
+        { x: 412, y: 522, loc: '대차레일 하단' },
+        { x: 444, y: 610, loc: '자재보관장 우측 비상구 인접' },
+        { x: 34,  y: 632, loc: '에어컴프레셔실 내부' },
+        { x: 194, y: 664, loc: '보일러실 하단' },
+        { x: 254, y: 632, loc: '보일러실 우상단' },
+        { x: 516, y: 536, loc: 'UPS실 좌하단 충전기 옆' },
+        { x: 568, y: 520, loc: 'UPS실 우하단' },
+        { x: 766, y: 126, loc: 'CNC #6~#7 사이 상단' },
+        { x: 766, y: 146, loc: 'CNC #6~#7 사이 중단' },
+        { x: 774, y: 204, loc: 'CNC #7 좌하단' },
+        { x: 766, y: 246, loc: 'CNC #9~#10 사이 상단' },
+        { x: 774, y: 336, loc: 'CNC #10 좌하단' },
+        { x: 742, y: 544, loc: '가공공정 하단 방화셔터 좌측' },
+        { x: 854, y: 534, loc: 'CNC 사무실 하단' },
+        { x: 922, y: 544, loc: '우측 수직 방화셔터 상단' },
+        { x: 868, y: 660, loc: '하단 우측 충전기 옆' },
+        { x: 1018,y: 266, loc: 'CNC #11 우측 통로' },
+        { x: 1152,y: 274, loc: '마감조립 우측' },
+        { x: 1118,y: 356, loc: '마감조립 하단 통로' },
+        { x: 1044,y: 518, loc: '검사 좌측 통로' },
+        { x: 1122,y: 518, loc: '검사 하단' }
+      ],
+      hydrants: [
+        { x: 214, y: 54,  loc: '상단 외벽 좌측 (PC 옆)' },
+        { x: 644, y: 54,  loc: '상단 외벽 중앙 (가공 상단)' },
+        { x: 1044,y: 54,  loc: '상단 외벽 우측 (대차레일 상단)' },
+        { x: 234, y: 368, loc: '접착 1·2라인 경계 중앙' },
+        { x: 564, y: 374, loc: '프레스실 우하단 (대차레일 앞)' },
+        { x: 1010,y: 382, loc: '가공공정 우하단 (마감조립 앞)' },
+        { x: 218, y: 660, loc: '보일러실 내부 하단' },
+        { x: 726, y: 660, loc: '하단 외벽 중앙 비상구 우측' },
+        { x: 994, y: 660, loc: '마감포장 좌측 하단 외벽' }
+      ],
+      exits: [
+        // 상단 외벽 비상구
+        { x: 616, y: 66,  loc: '가공공정 좌상단 통로 비상구' },
+        { x: 752, y: 42,  loc: '가공공정 북쪽 외벽 비상구(좌)' },
+        { x: 862, y: 42,  loc: '가공공정 북쪽 외벽 비상구(우)' },
+        { x: 1028,y: 44,  loc: '가공-마감 상단 비상구(1)' },
+        { x: 1068,y: 44,  loc: '가공-마감 상단 비상구(2)' },
+        { x: 1112,y: 42,  loc: '홀전용기 북쪽 외벽 비상구' },
+        // 내부 주요 비상구
+        { x: 316, y: 178, loc: '접착 1라인-프레스실 상단 비상구' },
+        { x: 316, y: 322, loc: '접착 1라인-프레스실 하단 비상구' },
+        { x: 104, y: 382, loc: '접착 2라인 좌상단 비상구' },
+        { x: 348, y: 382, loc: '프레스실 하단 좌측 비상구' },
+        { x: 96,  y: 432, loc: '화장실 우측 상단 비상구' },
+        { x: 96,  y: 516, loc: '화장실 우측 하단 비상구' },
+        { x: 20,  y: 578, loc: '서쪽 외벽 비상구 (화장실 하단)' },
+        // 자재보관장 우측 3개 비상구 (피난안내도 반영)
+        { x: 416, y: 604, loc: '자재보관장 우측 방화셔터 하단 비상구' },
+        { x: 428, y: 642, loc: '자재보관장 우측 수직벽 측면 비상구' },
+        { x: 416, y: 676, loc: '자재보관장 우측 남쪽 외벽 비상구' },
+        // 가공공정 하단 & 우측 비상구
+        { x: 560, y: 536, loc: 'UPS실 우하단 비상구' },
+        { x: 618, y: 506, loc: '가공공정 좌하단 통로 비상구' },
+        { x: 642, y: 536, loc: '오일보관장 좌측 비상구' },
+        { x: 718, y: 536, loc: '가공공정 하단 방화셔터 좌측 비상구' },
+        { x: 914, y: 456, loc: 'CNC 가공현장 우측 비상구' },
+        { x: 914, y: 500, loc: 'TOOL 보관장 우측 비상구' },
+        { x: 1028,y: 148, loc: '가공-마감 상단 경계 비상구' },
+        { x: 1028,y: 356, loc: '가공-마감 하단 경계 비상구' },
+        // 남쪽 외벽 중앙·우측 비상구
+        { x: 698, y: 676, loc: '남쪽 외벽 중앙 비상구' },
+        { x: 884, y: 676, loc: '남쪽 외벽 우측 비상구(1)' },
+        { x: 914, y: 670, loc: '남쪽 외벽 우측 비상구(2)' }
+      ],
+      chargers: [
+        { x: 30,  y: 294, loc: '서쪽 벽 지게차 충전기 #1 (접착제보관함 하단)' },
+        { x: 30,  y: 326, loc: '서쪽 벽 지게차 충전기 #2 (세척실 상단)' },
+        { x: 518, y: 512, loc: '중앙 지게차 충전기 #3 (UPS실 좌하단)' },
+        { x: 924, y: 518, loc: '우측 지게차 충전기 #4 (CNC 사무실 우측)' },
+        { x: 850, y: 652, loc: '남쪽 외벽 지게차 충전기 #5 (우측 비상구 좌측)' }
+      ]
+    };
+
+    const MARKER_META = {
+      extinguishers: {
+        label: '소화기',
+        badgeCls: 'bg-red-600 text-white',
+        desc: '압력게이지 녹색 범위 확인 · 안전핀 뽑기 → 노즐을 화원으로 → 손잡이 움켜쥐고 빗자루 쓸듯 방사'
+      },
+      hydrants: {
+        label: '옥내소화전',
+        badgeCls: 'bg-blue-600 text-white',
+        desc: '소화전 앞 물건 적치 금지 · 2인 1조로 호스 전개 후 개폐밸브를 반시계 방향으로 열어 방수'
+      },
+      exits: {
+        label: '비상구',
+        badgeCls: 'bg-emerald-600 text-white',
+        desc: '상시 개방 및 통로 장애물 제거 유지 · 화재/비상 시 낮은 자세로 피난 유도등을 따라 탈출'
+      },
+      chargers: {
+        label: '지게차 충전기',
+        badgeCls: 'bg-amber-500 text-slate-950',
+        desc: '충전 중 화기·흡연 절대 금지 · 환기 유지 및 케이블 손상·누전 여부 수시 점검'
+      }
+    };
+
+    // ---------------------------------------------------------
+    // 4. 상태 관리 및 데이터 로드/저장
+    // ---------------------------------------------------------
+    function cloneDefaultData() {
+      return JSON.parse(JSON.stringify(DEFAULT_SAFETY_DATA));
+    }
+
+    function loadSafetyData() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return cloneDefaultData();
+        const parsed = JSON.parse(raw);
+        return { ...cloneDefaultData(), ...parsed };
+      } catch (err) {
+        return cloneDefaultData();
+      }
+    }
+
+    let safetyData = loadSafetyData();
+    let selectedZoneId = null;
+    const tbmCheckedState = {}; // { zoneId: Set<index> }
+
+    function saveSafetyData() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(safetyData));
+      } catch (err) {
+        showToast('⚠️ 브라우저 저장 공간이 부족합니다.');
+      }
+    }
+
+    // 토스트 알림 유틸리티
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+    }
+
+    // ---------------------------------------------------------
+    // 5. SVG 동적 렌더링 (CNC #6~#13 칩 & 4대 안전설비 마커)
+    // ---------------------------------------------------------
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+
+    function renderCncChips() {
+      const group = document.getElementById('layer-cnc-chips');
+      if (!group) return;
+      group.innerHTML = '';
+
+      CNC_DETAILS.forEach(item => {
+        const g = document.createElementNS(SVG_NS, 'g');
+        g.setAttribute('class', 'cnc-chip');
+        g.setAttribute('data-zone', `cnc${item.num}`);
+
+        const rect = document.createElementNS(SVG_NS, 'rect');
+        rect.setAttribute('x', item.x);
+        rect.setAttribute('y', item.y);
+        rect.setAttribute('width', item.w);
+        rect.setAttribute('height', item.h);
+        rect.setAttribute('rx', '6');
+        rect.setAttribute('fill', 'rgba(255,255,255,0.88)');
+        rect.setAttribute('stroke', '#1d4ed8');
+        rect.setAttribute('stroke-width', '1.8');
+
+        const title = document.createElementNS(SVG_NS, 'text');
+        title.setAttribute('x', item.x + item.w / 2);
+        title.setAttribute('y', item.y + 44);
+        title.setAttribute('text-anchor', 'middle');
+        title.setAttribute('font-size', '14');
+        title.setAttribute('font-weight', '800');
+        title.setAttribute('fill', '#0f172a');
+        title.textContent = 'CNC';
+
+        const num = document.createElementNS(SVG_NS, 'text');
+        num.setAttribute('x', item.x + item.w / 2);
+        num.setAttribute('y', item.y + 66);
+        num.setAttribute('text-anchor', 'middle');
+        num.setAttribute('font-size', '15');
+        num.setAttribute('font-weight', '900');
+        num.setAttribute('fill', '#c2410c');
+        num.textContent = `#${item.num}`;
+
+        g.appendChild(rect);
+        g.appendChild(title);
+        g.appendChild(num);
+
+        g.addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectZone(`cnc${item.num}`);
+        });
+
+        group.appendChild(g);
+      });
+    }
+
+    // 설비별 커스텀 SVG 심볼 생성 (소화기 기호, 소화전, 표준 비상구, 네모 번개 충전기)
+    function createMarkerVisual(type) {
+      const visual = document.createElementNS(SVG_NS, 'g');
+      visual.setAttribute('class', 'marker-visual');
+
+      if (type === 'extinguishers') {
+        // 소화기 심볼 (실린더 + 라벨 + 손잡이/노즐)
+        visual.innerHTML = `
+          <circle cx="0" cy="0" r="10.5" fill="#ffffff" stroke="#dc2626" stroke-width="1.6"/>
+          <rect x="-4" y="-2.5" width="8" height="9.5" rx="2" fill="#dc2626" stroke="#7f1d1d" stroke-width="0.9"/>
+          <rect x="-2.4" y="0.5" width="4.8" height="3.6" rx="0.6" fill="#fef2f2"/>
+          <path d="M-1.5 -2.5 V-5.2 H1.5 V-2.5" stroke="#0f172a" stroke-width="1.4" fill="none"/>
+          <path d="M0 -5.2 H4.5 L6.2 -3" stroke="#0f172a" stroke-width="1.4" stroke-linecap="round" fill="none"/>
+        `;
+      } else if (type === 'hydrants') {
+        // 소화전 심볼 (파란 사각형 + H)
+        visual.innerHTML = `
+          <rect x="-9" y="-9" width="18" height="18" rx="3" fill="#0284c7" stroke="#0f172a" stroke-width="1.5"/>
+          <text x="0" y="4.5" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="900">H</text>
+        `;
+      } else if (type === 'exits') {
+        // 표준 녹색 비상구 심볼
+        visual.innerHTML = `
+          <rect x="-9.5" y="-9.5" width="19" height="19" rx="3" fill="#16a34a" stroke="#064e3b" stroke-width="1.4"/>
+          <circle cx="1.8" cy="-4.5" r="2" fill="#ffffff"/>
+          <path d="M-4 5.5 L-1 1.5 L2 2.5 L4.5 6 M-3.5 -1 L0 -2 L3.5 0.5" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        `;
+      } else if (type === 'chargers') {
+        // 네모난 번개 모양 지게차 충전기 심볼
+        visual.innerHTML = `
+          <rect x="-10" y="-10" width="20" height="20" rx="3.5" fill="#facc15" stroke="#854d0e" stroke-width="1.8"/>
+          <path d="M1.2 -6.8 L-4.8 1 H0 L-1.2 6.8 L4.8 -1 H0 Z" fill="#0f172a"/>
+        `;
+      }
+      return visual;
+    }
+
+    function renderSafetyMarkers() {
+      ['extinguishers', 'hydrants', 'exits', 'chargers'].forEach(type => {
+        const layer = document.getElementById(`layer-${type}`);
+        const cntEl = document.getElementById(`cnt-${type}`);
+        if (!layer) return;
+        layer.innerHTML = '';
+
+        const items = SAFETY_MARKERS[type] || [];
+        if (cntEl) cntEl.textContent = items.length;
+
+        items.forEach((item, idx) => {
+          // 외부 히트 그룹: translate 위치 고정 (호버 떨림 방지)
+          const hitGroup = document.createElementNS(SVG_NS, 'g');
+          hitGroup.setAttribute('class', 'marker-hit');
+          hitGroup.setAttribute('transform', `translate(${item.x}, ${item.y})`);
+
+          // 넉넉한 투명 터치/클릭 영역
+          const hitArea = document.createElementNS(SVG_NS, 'circle');
+          hitArea.setAttribute('cx', '0');
+          hitArea.setAttribute('cy', '0');
+          hitArea.setAttribute('r', '14');
+          hitArea.setAttribute('fill', 'transparent');
+
+          const visual = createMarkerVisual(type);
+          hitGroup.appendChild(hitArea);
+          hitGroup.appendChild(visual);
+
+          hitGroup.addEventListener('click', (e) => {
+            e.stopPropagation();
+            showMarkerTooltip(e, type, item, idx + 1);
+          });
+
+          layer.appendChild(hitGroup);
+        });
+      });
+    }
+
+    function showMarkerTooltip(event, type, item, num) {
+      const tooltip = document.getElementById('markerTooltip');
+      const badge = document.getElementById('tooltipBadge');
+      const title = document.getElementById('tooltipTitle');
+      const desc = document.getElementById('tooltipDesc');
+      const viewport = document.getElementById('mapViewport');
+      if (!tooltip || !viewport) return;
+
+      const meta = MARKER_META[type];
+      badge.className = `px-1.5 py-0.5 rounded text-[10px] font-extrabold ${meta.badgeCls}`;
+      badge.textContent = `${meta.label} #${num}`;
+      title.textContent = item.loc;
+      desc.textContent = meta.desc;
+
+      tooltip.classList.remove('hidden');
+
+      const rect = viewport.getBoundingClientRect();
+      let left = event.clientX - rect.left + 12;
+      let top = event.clientY - rect.top + 12;
+
+      const tipW = tooltip.offsetWidth || 240;
+      const tipH = tooltip.offsetHeight || 90;
+      if (left + tipW > rect.width - 10) left = Math.max(10, event.clientX - rect.left - tipW - 12);
+      if (top + tipH > rect.height - 10) top = Math.max(10, event.clientY - rect.top - tipH - 12);
+
+      tooltip.style.left = `${left}px`;
+      tooltip.style.top = `${top}px`;
+    }
+
+    document.getElementById('closeTooltipBtn')?.addEventListener('click', () => {
+      document.getElementById('markerTooltip')?.classList.add('hidden');
+    });
+
+    // ---------------------------------------------------------
+    // 6. 빠른 선택 드롭다운 & 구역 선택/SOP 패널 렌더링
+    // ---------------------------------------------------------
+    function populateQuickSelect() {
+      const select = document.getElementById('quickZoneSelect');
+      const aiSelect = document.getElementById('aiZoneSelect');
+      const fbSelect = document.getElementById('fbZoneSelect');
+      if (!select) return;
+
+      select.innerHTML = '<option value="">🔍 공정 / CNC 호기 이동...</option>';
+      if (aiSelect) aiSelect.innerHTML = '<option value="common">공장 전체 / 공통 구역</option>';
+      if (fbSelect) fbSelect.innerHTML = '<option value="common">공장 전체 / 공통 구역</option>';
+
+      const coreZones = [
+        'bonding2', 'bonding1', 'surface_inspect', 'press',
+        'machining', 'hole_machine', 'finish_assembly', 'inspection', 'packaging'
+      ];
+
+      const appendGroupsToSelect = (targetSelect) => {
+        if (!targetSelect) return;
+
+        const gZones = document.createElement('optgroup');
+        gZones.label = '1층 핵심 공정 구역 (9개)';
+        coreZones.forEach(id => {
+          if (!safetyData[id]) return;
+          const opt = document.createElement('option');
+          opt.value = id;
+          opt.textContent = safetyData[id].name;
+          gZones.appendChild(opt);
+        });
+        targetSelect.appendChild(gZones);
+
+        const gCnc = document.createElement('optgroup');
+        gCnc.label = '가공공정 개별 CNC 호기';
+        CNC_DETAILS.forEach(item => {
+          const opt = document.createElement('option');
+          opt.value = `cnc${item.num}`;
+          opt.textContent = `└ CNC #${item.num} 호기`;
+          gCnc.appendChild(opt);
+        });
+        targetSelect.appendChild(gCnc);
+
+        const gExtra = document.createElement('optgroup');
+        gExtra.label = 'PDF 추가 수록 절차서 (목취)';
+        ['wood_injection', 'wood_saw'].forEach(id => {
+          if (!safetyData[id]) return;
+          const opt = document.createElement('option');
+          opt.value = id;
+          opt.textContent = `📄 ${safetyData[id].name}`;
+          gExtra.appendChild(opt);
+        });
+        targetSelect.appendChild(gExtra);
+      };
+
+      appendGroupsToSelect(select);
+      appendGroupsToSelect(aiSelect);
+      appendGroupsToSelect(fbSelect);
+
+      select.addEventListener('change', (e) => {
+        if (e.target.value) selectZone(e.target.value);
+      });
+    }
+
+    function selectZone(zoneId) {
+      const data = safetyData[zoneId];
+      if (!data) return;
+
+      selectedZoneId = zoneId;
+      document.getElementById('markerTooltip')?.classList.add('hidden');
+
+      document.querySelectorAll('.zone-group, .cnc-chip').forEach(el => {
+        el.classList.toggle('selected', el.getAttribute('data-zone') === zoneId);
+      });
+
+      const select = document.getElementById('quickZoneSelect');
+      if (select) select.value = zoneId;
+      const aiSelect = document.getElementById('aiZoneSelect');
+      if (aiSelect) aiSelect.value = zoneId;
+      const fbSelect = document.getElementById('fbZoneSelect');
+      if (fbSelect) fbSelect.value = zoneId;
+
+      renderDetailPanel(data);
+      switchRightTab('sop', false);
+      updateZoneQuickFeedbackCount();
+      if (fbFilterMode === 'zone') renderFeedbackList();
+
+      if (window.innerWidth < 1024) {
+        document.getElementById('detailPanel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+    window.selectZone = selectZone;
+
+    // 도면 9개 구역 클릭 리스너
+    document.querySelectorAll('.zone-group').forEach(group => {
+      group.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const zoneId = group.getAttribute('data-zone');
+        if (zoneId) selectZone(zoneId);
+      });
+    });
+
+    function renderDetailPanel(data) {
+      document.getElementById('emptyState').classList.add('hidden');
+      document.getElementById('editForm').classList.add('hidden');
+      document.getElementById('detailContent').classList.remove('hidden');
+      document.getElementById('editModeBtn').classList.remove('hidden');
+
+      document.getElementById('zoneColorDot').style.backgroundColor = data.color || '#64748b';
+      document.getElementById('zoneTitle').textContent = data.name;
+      document.getElementById('zoneSubtitle').textContent = data.docMeta || '남기공장 1층 안전작업절차서';
+
+      const riskBadge = document.getElementById('zoneRiskBadge');
+      riskBadge.classList.remove('hidden');
+      if (data.risk === '고위험') {
+        riskBadge.className = 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-700 border border-red-200';
+      } else if (data.risk === '중위험') {
+        riskBadge.className = 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200';
+      } else {
+        riskBadge.className = 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200';
+      }
+      riskBadge.textContent = data.risk || '일반';
+
+      document.getElementById('docMetaBadge').textContent = data.docMeta || 'SL-SAF-04';
+      document.getElementById('equipBadge').textContent = `설비: ${data.equipment || '-'}`;
+
+      const chemWrap = document.getElementById('chemicalsWrap');
+      if (data.chemicals && data.chemicals.length > 0) {
+        chemWrap.classList.remove('hidden');
+        document.getElementById('chemicalsText').textContent = data.chemicals.join(', ');
+      } else {
+        chemWrap.classList.add('hidden');
+      }
+
+      // 필수 보호구 뱃지
+      const ppeWrap = document.getElementById('ppeContainer');
+      ppeWrap.innerHTML = '';
+      (data.ppe || []).forEach(p => {
+        const span = document.createElement('span');
+        span.className = 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-800 text-xs font-bold';
+        span.textContent = `${PPE_ICONS[p] || '🛡️'} ${p}`;
+        ppeWrap.appendChild(span);
+      });
+
+      // 작업방법
+      document.getElementById('workSummary').textContent = data.work || '';
+
+      // TBM 체크리스트 렌더링
+      renderTbmChecklist(selectedZoneId, data.sop || []);
+
+      // 재해 및 아차사고 사례
+      const hazList = document.getElementById('hazardsList');
+      hazList.innerHTML = '';
+      (data.hazards || []).forEach(h => {
+        const li = document.createElement('li');
+        li.className = h.includes('[실제재해]') ? 'font-extrabold text-red-700' : 'font-medium';
+        li.textContent = h;
+        hazList.appendChild(li);
+      });
+
+      // 이상발생시 조치 & 비상구
+      document.getElementById('emergencyText').textContent = data.emergency || '';
+    }
+
+    function renderTbmChecklist(zoneId, steps) {
+      if (!tbmCheckedState[zoneId]) tbmCheckedState[zoneId] = new Set();
+      const checkedSet = tbmCheckedState[zoneId];
+      const container = document.getElementById('sopChecklist');
+      container.innerHTML = '';
+
+      steps.forEach((step, idx) => {
+        const isChecked = checkedSet.has(idx);
+        const label = document.createElement('label');
+        label.className = `flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition text-xs leading-relaxed ${
+          isChecked ? 'bg-emerald-50 border-emerald-300 text-emerald-950' : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-800'
+        }`;
+
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = isChecked;
+        checkbox.className = 'mt-0.5 w-4 h-4 rounded accent-emerald-600 shrink-0';
+        checkbox.addEventListener('change', () => {
+          if (checkbox.checked) checkedSet.add(idx);
+          else checkedSet.delete(idx);
+          renderTbmChecklist(zoneId, steps);
+        });
+
+        const textSpan = document.createElement('span');
+        textSpan.className = isChecked ? 'line-through opacity-75' : 'font-medium';
+        textSpan.textContent = `${idx + 1}. ${step}`;
+
+        label.appendChild(checkbox);
+        label.appendChild(textSpan);
+        container.appendChild(label);
+      });
+
+      const total = steps.length;
+      const done = checkedSet.size;
+      const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+      document.getElementById('tbmProgressText').textContent = `${done}/${total} 완료 (${pct}%)`;
+      document.getElementById('tbmProgressBar').style.width = `${pct}%`;
+    }
+
+    document.getElementById('resetTbmBtn')?.addEventListener('click', () => {
+      if (!selectedZoneId || !safetyData[selectedZoneId]) return;
+      tbmCheckedState[selectedZoneId] = new Set();
+      renderTbmChecklist(selectedZoneId, safetyData[selectedZoneId].sop || []);
+      showToast('🔄 TBM 점검 체크리스트가 초기화되었습니다.');
+    });
+
+    // 관리자 수정 모드
+    document.getElementById('editModeBtn')?.addEventListener('click', () => {
+      if (!selectedZoneId || !safetyData[selectedZoneId]) return;
+      const d = safetyData[selectedZoneId];
+      document.getElementById('editName').value = d.name || '';
+      document.getElementById('editRisk').value = d.risk || '일반';
+      document.getElementById('editEquipment').value = d.equipment || '';
+      document.getElementById('editPpe').value = (d.ppe || []).join(', ');
+      document.getElementById('editChemicals').value = (d.chemicals || []).join(', ');
+      document.getElementById('editWork').value = d.work || '';
+      document.getElementById('editSop').value = (d.sop || []).join('\n');
+      document.getElementById('editHazards').value = (d.hazards || []).join('\n');
+      document.getElementById('editEmergency').value = d.emergency || '';
+
+      document.getElementById('detailContent').classList.add('hidden');
+      document.getElementById('editForm').classList.remove('hidden');
+    });
+
+    document.getElementById('cancelEditBtn')?.addEventListener('click', () => {
+      document.getElementById('editForm').classList.add('hidden');
+      document.getElementById('detailContent').classList.remove('hidden');
+    });
+
+    document.getElementById('editForm')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!selectedZoneId || !safetyData[selectedZoneId]) return;
+
+      const splitClean = (val, sep) => val.split(sep).map(s => s.trim()).filter(Boolean);
+      safetyData[selectedZoneId] = {
+        ...safetyData[selectedZoneId],
+        name: document.getElementById('editName').value.trim() || safetyData[selectedZoneId].name,
+        risk: document.getElementById('editRisk').value,
+        equipment: document.getElementById('editEquipment').value.trim(),
+        ppe: splitClean(document.getElementById('editPpe').value, ','),
+        chemicals: splitClean(document.getElementById('editChemicals').value, ','),
+        work: document.getElementById('editWork').value.trim(),
+        sop: splitClean(document.getElementById('editSop').value, '\n'),
+        hazards: splitClean(document.getElementById('editHazards').value, '\n'),
+        emergency: document.getElementById('editEmergency').value.trim()
+      };
+
+      saveSafetyData();
+      renderDetailPanel(safetyData[selectedZoneId]);
+      showToast('✅ 수정된 공정 SOP가 저장되었습니다.');
+    });
+
+    // ---------------------------------------------------------
+    // 7. 상단 6대 레이어 토글 & JSON 백업/복원
+    // ---------------------------------------------------------
+    const layerState = {
+      walls: true,
+      extinguishers: true,
+      hydrants: true,
+      exits: true,
+      chargers: true,
+      evacuation: true
+    };
+
+    function updateLayerVisibility() {
+      Object.keys(layerState).forEach(key => {
+        const el = document.getElementById(`layer-${key}`);
+        if (el) el.style.display = layerState[key] ? '' : 'none';
+      });
+
+      document.querySelectorAll('.layer-toggle').forEach(btn => {
+        const key = btn.getAttribute('data-layer');
+        const active = !!layerState[key];
+        btn.classList.toggle('opacity-40', !active);
+        btn.classList.toggle('grayscale', !active);
+      });
+
+      const allOn = Object.values(layerState).every(Boolean);
+      const toggleAllBtn = document.getElementById('toggleAllLayersBtn');
+      if (toggleAllBtn) toggleAllBtn.textContent = allOn ? '전체 끄기' : '전체 켜기';
+    }
+
+    document.querySelectorAll('.layer-toggle').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-layer');
+        if (key in layerState) {
+          layerState[key] = !layerState[key];
+          updateLayerVisibility();
+        }
+      });
+    });
+
+    document.getElementById('toggleAllLayersBtn')?.addEventListener('click', () => {
+      const next = !Object.values(layerState).every(Boolean);
+      Object.keys(layerState).forEach(k => layerState[k] = next);
+      updateLayerVisibility();
+    });
+
+    document.getElementById('exportJsonBtn')?.addEventListener('click', () => {
+      const exportPayload = {
+        ...safetyData,
+        __workerFeedbacks: workerFeedbacks
+      };
+      const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `남기공장_1층_안전지도_${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('📥 SOP 및 종사자 의견 JSON 파일이 다운로드되었습니다.');
+    });
+
+    document.getElementById('importJsonInput')?.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          const imported = JSON.parse(ev.target.result);
+          if (typeof imported !== 'object' || !imported.bonding1) {
+            throw new Error('올바른 안전지도 JSON 형식이 아닙니다.');
+          }
+          const { __workerFeedbacks, ...zoneDataOnly } = imported;
+          safetyData = { ...cloneDefaultData(), ...zoneDataOnly };
+          saveSafetyData();
+          if (Array.isArray(__workerFeedbacks)) {
+            workerFeedbacks = __workerFeedbacks;
+            saveFeedbacks();
+            renderFeedbackList();
+          }
+          if (selectedZoneId && safetyData[selectedZoneId]) renderDetailPanel(safetyData[selectedZoneId]);
+          updateZoneQuickFeedbackCount();
+          showToast('📤 JSON 데이터를 성공적으로 불러왔습니다.');
+        } catch (err) {
+          showToast('⚠️ JSON 불러오기 실패: 파일 형식을 확인해 주세요.');
+        }
+        e.target.value = '';
+      };
+      reader.readAsText(file);
+    });
+
+    // ---------------------------------------------------------
+    // 8. 도면 확대/축소(Zoom) 및 드래그 이동(Pan) 제어
+    // ---------------------------------------------------------
+    const mapViewport = document.getElementById('mapViewport');
+    const mapCanvas = document.getElementById('mapCanvas');
+    let mapScale = 1;
+    let mapTranslateX = 0;
+    let mapTranslateY = 0;
+    let isDraggingMap = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+
+    function applyTransform() {
+      if (!mapCanvas) return;
+      mapCanvas.style.transform = `translate(${mapTranslateX}px, ${mapTranslateY}px) scale(${mapScale})`;
+      const pctEl = document.getElementById('zoomPercent');
+      if (pctEl) pctEl.textContent = `${Math.round(mapScale * 100)}%`;
+    }
+
+    function setZoom(newScale) {
+      mapScale = Math.min(2.6, Math.max(0.7, newScale));
+      if (mapScale <= 1) {
+        mapTranslateX = 0;
+        mapTranslateY = 0;
+      }
+      applyTransform();
+    }
+
+    document.getElementById('zoomInBtn')?.addEventListener('click', () => setZoom(mapScale + 0.2));
+    document.getElementById('zoomOutBtn')?.addEventListener('click', () => setZoom(mapScale - 0.2));
+    document.getElementById('zoomResetBtn')?.addEventListener('click', () => {
+      mapScale = 1;
+      mapTranslateX = 0;
+      mapTranslateY = 0;
+      applyTransform();
+    });
+
+    if (mapViewport) {
+      mapViewport.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.15 : -0.15;
+        setZoom(mapScale + delta);
+      }, { passive: false });
+
+      mapViewport.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('.zone-group, .cnc-chip, .marker-hit, #markerTooltip')) return;
+        isDraggingMap = true;
+        dragStartX = e.clientX - mapTranslateX;
+        dragStartY = e.clientY - mapTranslateY;
+        mapViewport.classList.add('grabbing');
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        if (!isDraggingMap) return;
+        mapTranslateX = e.clientX - dragStartX;
+        mapTranslateY = e.clientY - dragStartY;
+        applyTransform();
+      });
+
+      window.addEventListener('pointerup', () => {
+        if (!isDraggingMap) return;
+        isDraggingMap = false;
+        mapViewport.classList.remove('grabbing');
+      });
+
+      mapViewport.addEventListener('click', (e) => {
+        if (e.target === mapViewport || e.target.id === 'factorySvg') {
+          document.getElementById('markerTooltip')?.classList.add('hidden');
+        }
+      });
+    }
+
+    // ---------------------------------------------------------
+    // 9. 우측 패널 3단 탭 전환 (공정 SOP / AI 카메라 / 종사자 의견)
+    // ---------------------------------------------------------
+    let currentRightTab = 'sop';
+
+    function switchRightTab(tabName, shouldScroll = true) {
+      currentRightTab = tabName;
+      ['sop', 'ai', 'feedback'].forEach(t => {
+        const content = document.getElementById(`tabContent-${t}`);
+        if (content) {
+          if (t === tabName) {
+            content.classList.remove('hidden');
+            content.classList.add('flex');
+          } else {
+            content.classList.add('hidden');
+            content.classList.remove('flex');
+          }
+        }
+      });
+
+      document.querySelectorAll('.panel-tab-btn').forEach(btn => {
+        const isActive = btn.getAttribute('data-tab') === tabName;
+        btn.className = isActive
+          ? 'panel-tab-btn active flex items-center justify-center gap-1 py-2 px-2 rounded-xl text-xs font-bold transition bg-white text-slate-900 shadow-xs'
+          : 'panel-tab-btn flex items-center justify-center gap-1 py-2 px-2 rounded-xl text-xs font-bold transition text-slate-600 hover:text-slate-900 hover:bg-white/60';
+      });
+
+      if (tabName !== 'ai') stopLiveWebcam();
+
+      if (shouldScroll && window.innerWidth < 1024) {
+        document.getElementById('detailPanel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+
+    document.querySelectorAll('.panel-tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => switchRightTab(btn.getAttribute('data-tab')));
+    });
+    document.getElementById('headerAiCamBtn')?.addEventListener('click', () => switchRightTab('ai'));
+    document.getElementById('headerFeedbackBtn')?.addEventListener('click', () => switchRightTab('feedback'));
+
+    document.getElementById('quickZoneAiBtn')?.addEventListener('click', () => {
+      if (selectedZoneId) document.getElementById('aiZoneSelect').value = selectedZoneId;
+      switchRightTab('ai');
+    });
+    document.getElementById('quickZoneFbBtn')?.addEventListener('click', () => {
+      if (selectedZoneId) {
+        document.getElementById('fbZoneSelect').value = selectedZoneId;
+        setFeedbackFilterMode('zone');
+      }
+      switchRightTab('feedback');
+    });
+
+    // ---------------------------------------------------------
+    // 10. 이미지 리사이즈 & HTML 이스케이프 유틸리티
+    // ---------------------------------------------------------
+    function resizeImageElementToDataUrl(imgSource, maxWidth = 1024, quality = 0.8) {
+      const canvas = document.createElement('canvas');
+      const srcW = imgSource.videoWidth || imgSource.naturalWidth || imgSource.width;
+      const srcH = imgSource.videoHeight || imgSource.naturalHeight || imgSource.height;
+      let targetW = srcW;
+      let targetH = srcH;
+      if (srcW > maxWidth) {
+        targetW = maxWidth;
+        targetH = Math.round((srcH * maxWidth) / srcW);
+      }
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(imgSource, 0, 0, targetW, targetH);
+      return canvas.toDataURL('image/jpeg', quality);
+    }
+
+    function fileToResizedDataUrl(file, maxWidth = 1024, quality = 0.8) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const img = new Image();
+          img.onload = () => {
+            try {
+              resolve(resizeImageElementToDataUrl(img, maxWidth, quality));
+            } catch (err) {
+              reject(err);
+            }
+          };
+          img.onerror = () => reject(new Error('이미지를 불러올 수 없습니다.'));
+          img.src = ev.target.result;
+        };
+        reader.onerror = () => reject(new Error('파일을 읽을 수 없습니다.'));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function dataUrlToThumb(dataUrl, maxWidth = 480, quality = 0.65) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve(resizeImageElementToDataUrl(img, maxWidth, quality));
+        img.onerror = () => resolve(dataUrl);
+        img.src = dataUrl;
+      });
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    // ---------------------------------------------------------
+    // 11. AI 현장 위험요소 감지 카메라 (Gemini Vision)
+    // ---------------------------------------------------------
+    let aiCurrentImageDataUrl = null;
+    let aiLastAnalysisResult = null;
+    let webcamStream = null;
+
+    async function handleAiFileSelected(file) {
+      if (!file) return;
+      try {
+        stopLiveWebcam();
+        const resizedUrl = await fileToResizedDataUrl(file, 1024, 0.82);
+        setAiPreviewImage(resizedUrl);
+      } catch (err) {
+        showToast('⚠️ 이미지 처리 중 오류가 발생했습니다.');
+      }
+    }
+
+    function setAiPreviewImage(dataUrl) {
+      aiCurrentImageDataUrl = dataUrl;
+      aiLastAnalysisResult = null;
+      document.getElementById('aiPreviewImg').src = dataUrl;
+      document.getElementById('aiImagePreviewWrap').classList.remove('hidden');
+      document.getElementById('aiResultContainer').classList.add('hidden');
+      document.getElementById('aiErrorBox').classList.add('hidden');
+    }
+
+    document.getElementById('aiCameraInput')?.addEventListener('change', (e) => {
+      handleAiFileSelected(e.target.files[0]);
+      e.target.value = '';
+    });
+    document.getElementById('aiFileInput')?.addEventListener('change', (e) => {
+      handleAiFileSelected(e.target.files[0]);
+      e.target.value = '';
+    });
+    document.getElementById('clearAiImageBtn')?.addEventListener('click', () => {
+      aiCurrentImageDataUrl = null;
+      aiLastAnalysisResult = null;
+      document.getElementById('aiPreviewImg').src = '';
+      document.getElementById('aiImagePreviewWrap').classList.add('hidden');
+      document.getElementById('aiResultContainer').classList.add('hidden');
+      document.getElementById('aiErrorBox').classList.add('hidden');
+    });
+
+    async function startLiveWebcam() {
+      const wrap = document.getElementById('liveWebcamWrap');
+      const video = document.getElementById('liveWebcamVideo');
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast('⚠️ 이 브라우저에서는 실시간 카메라를 지원하지 않습니다. [모바일 촬영] 또는 [사진 불러오기]를 이용해 주세요.');
+        return;
+      }
+      try {
+        stopLiveWebcam();
+        webcamStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false
+        });
+        video.srcObject = webcamStream;
+        wrap.classList.remove('hidden');
+      } catch (err) {
+        showToast('⚠️ 카메라 권한이 없거나 장치를 찾을 수 없습니다. [사진 불러오기]를 이용해 주세요.');
+      }
+    }
+
+    function stopLiveWebcam() {
+      const wrap = document.getElementById('liveWebcamWrap');
+      const video = document.getElementById('liveWebcamVideo');
+      if (webcamStream) {
+        webcamStream.getTracks().forEach(track => track.stop());
+        webcamStream = null;
+      }
+      if (video) video.srcObject = null;
+      if (wrap) wrap.classList.add('hidden');
+    }
+
+    document.getElementById('startWebcamBtn')?.addEventListener('click', startLiveWebcam);
+    document.getElementById('stopWebcamBtn')?.addEventListener('click', stopLiveWebcam);
+    document.getElementById('captureWebcamBtn')?.addEventListener('click', () => {
+      const video = document.getElementById('liveWebcamVideo');
+      if (!video || !video.videoWidth) return;
+      const capturedUrl = resizeImageElementToDataUrl(video, 1024, 0.82);
+      stopLiveWebcam();
+      setAiPreviewImage(capturedUrl);
+      showToast('📸 사진이 촬영되었습니다. [AI 위험요소 분석 시작]을 눌러주세요.');
+    });
+
+    async function fetchGeminiWithBackoff(url, payload, maxRetries = 5) {
+      let delay = 1000;
+      for (let attempt = 0; attempt < maxRetries; attempt++) {
+        try {
+          const response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          if (response.ok) return await response.json();
+          if (response.status === 429 || response.status >= 500) {
+            if (attempt < maxRetries - 1) {
+              await new Promise(r => setTimeout(r, delay));
+              delay *= 2;
+              continue;
+            }
+          }
+          const errBody = await response.text();
+          throw new Error(`API 오류 (${response.status}): ${errBody.slice(0, 120)}`);
+        } catch (err) {
+          if (attempt < maxRetries - 1) {
+            await new Promise(r => setTimeout(r, delay));
+            delay *= 2;
+            continue;
+          }
+          throw err;
+        }
+      }
+    }
+
+    async function analyzeHazardPhoto() {
+      if (!aiCurrentImageDataUrl) {
+        showToast('⚠️ 먼저 현장 사진을 촬영하거나 불러와 주세요.');
+        return;
+      }
+
+      const zoneKey = document.getElementById('aiZoneSelect').value;
+      const zoneInfo = zoneKey !== 'common' ? safetyData[zoneKey] : null;
+      const userNote = document.getElementById('aiUserNote').value.trim();
+
+      const loadingEl = document.getElementById('aiLoadingState');
+      const resultEl = document.getElementById('aiResultContainer');
+      const errorEl = document.getElementById('aiErrorBox');
+      const analyzeBtn = document.getElementById('analyzeHazardBtn');
+
+      loadingEl.classList.remove('hidden');
+      resultEl.classList.add('hidden');
+      errorEl.classList.add('hidden');
+      analyzeBtn.disabled = true;
+      analyzeBtn.classList.add('opacity-60', 'cursor-not-allowed');
+
+      try {
+        const base64Data = aiCurrentImageDataUrl.split(',')[1];
+        const zoneContext = zoneInfo
+          ? `대상 공정: ${zoneInfo.name}\n주요 설비: ${zoneInfo.equipment}\n필수 보호구: ${zoneInfo.ppe.join(', ')}\n사용 화학물질: ${(zoneInfo.chemicals && zoneInfo.chemicals.length) ? zoneInfo.chemicals.join(', ') : '없음'}\n주요 기왕 위험요인: ${zoneInfo.hazards.join(', ')}`
+          : '대상 공정: 제조 공장(남기공장 1층) 일반 생산 현장';
+
+        const systemPrompt =
+          '당신은 대한민국 산업안전보건법 및 제조공장 위험성평가(KOSHA)에 정통한 20년 경력의 수석 안전관리자입니다. ' +
+          '사용자가 업로드한 현장 사진을 면밀히 관찰하여 협착, 끼임, 절단, 전도(바닥 오일/분진/전선), 낙하, 적재불량, 화재/감전, 방화셔터/소화전 앞 적치, LOTO 미이행, 보호구 미착용 등 잠재적 위험요소를 정확하고 실무적으로 찾아내세요. ' +
+          '만약 공장/작업 현장이 아닌 일반 사진이라면 그 사실을 요약에 안내하고 사진에서 확인되는 일반 안전 포인트를 제시하세요. 반드시 한국어로 응답하세요.';
+
+        const userPrompt =
+          `[현장 공정 정보]\n${zoneContext}\n` +
+          (userNote ? `[작업자 추가 확인 요청]\n${userNote}\n` : '') +
+          '위 첨부 사진을 분석하여 종합 위험도, 핵심 요약, 발견된 위험요소별 즉시 조치방안, 권장 필수 보호구, 양호/추가 확인 사항을 JSON 형식으로 진단해 주세요.';
+
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${GEMINI_API_KEY}`;
+        const payload = {
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: userPrompt },
+                { inlineData: { mimeType: 'image/jpeg', data: base64Data } }
+              ]
+            }
+          ],
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          generationConfig: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: 'OBJECT',
+              properties: {
+                overallRisk: { type: 'STRING', description: '고, 중, 저 중 하나' },
+                summary: { type: 'STRING', description: '사진 전체에 대한 1~2문장 핵심 안전 진단 요약' },
+                hazards: {
+                  type: 'ARRAY',
+                  items: {
+                    type: 'OBJECT',
+                    properties: {
+                      title: { type: 'STRING' },
+                      severity: { type: 'STRING' },
+                      detail: { type: 'STRING' },
+                      action: { type: 'STRING' }
+                    },
+                    required: ['title', 'severity', 'detail', 'action']
+                  }
+                },
+                ppeRecommendation: { type: 'ARRAY', items: { type: 'STRING' } },
+                goodPoints: { type: 'STRING' }
+              },
+              required: ['overallRisk', 'summary', 'hazards', 'ppeRecommendation', 'goodPoints']
+            }
+          }
+        };
+
+        const apiRes = await fetchGeminiWithBackoff(apiUrl, payload);
+        const rawText = apiRes?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText) throw new Error('AI 응답 본문이 비어 있습니다.');
+
+        const parsed = JSON.parse(rawText);
+        aiLastAnalysisResult = parsed;
+        renderAiAnalysisResult(parsed);
+        showToast('✅ AI 위험요소 분석이 완료되었습니다.');
+      } catch (err) {
+        document.getElementById('aiErrorText').textContent = err.message || '네트워크 상태를 확인한 후 다시 시도해 주세요.';
+        errorEl.classList.remove('hidden');
+      } finally {
+        loadingEl.classList.add('hidden');
+        analyzeBtn.disabled = false;
+        analyzeBtn.classList.remove('opacity-60', 'cursor-not-allowed');
+      }
+    }
+
+    function renderAiAnalysisResult(res) {
+      const badge = document.getElementById('aiOverallRiskBadge');
+      const risk = (res.overallRisk || '중').trim();
+      if (risk.includes('고')) {
+        badge.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-red-100 text-red-700 border border-red-300';
+        badge.textContent = '종합 위험도: 고위험';
+      } else if (risk.includes('저')) {
+        badge.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-700 border border-emerald-300';
+        badge.textContent = '종합 위험도: 일반(저)';
+      } else {
+        badge.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300';
+        badge.textContent = '종합 위험도: 중위험';
+      }
+
+      document.getElementById('aiSummaryText').textContent = res.summary || '';
+
+      const hazardsWrap = document.getElementById('aiHazardsList');
+      hazardsWrap.innerHTML = '';
+      const hazards = Array.isArray(res.hazards) ? res.hazards : [];
+      if (hazards.length === 0) {
+        hazardsWrap.innerHTML = '<div class="text-xs text-slate-500 p-3 rounded-xl bg-slate-50 border border-slate-200">뚜렷한 즉시 위험요소는 발견되지 않았으나, 작업 전 기본 TBM 점검을 준수해 주세요.</div>';
+      } else {
+        hazards.forEach((h, idx) => {
+          const sev = (h.severity || '중').trim();
+          const sevCls = sev.includes('상')
+            ? 'bg-red-100 text-red-700 border-red-200'
+            : sev.includes('하')
+              ? 'bg-slate-100 text-slate-700 border-slate-200'
+              : 'bg-amber-100 text-amber-800 border-amber-200';
+          const card = document.createElement('div');
+          card.className = 'rounded-xl border border-slate-200 bg-white p-3 space-y-1.5 shadow-2xs';
+          card.innerHTML = `
+            <div class="flex items-start justify-between gap-2">
+              <span class="text-xs font-extrabold text-slate-900">${idx + 1}. ${escapeHtml(h.title)}</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${sevCls}">위험도 ${escapeHtml(sev)}</span>
+            </div>
+            <p class="text-[11px] text-slate-600 leading-relaxed">${escapeHtml(h.detail)}</p>
+            <div class="pt-1 border-t border-slate-100 text-[11px] text-indigo-900 font-semibold leading-relaxed">
+              💡 조치방안: ${escapeHtml(h.action)}
+            </div>
+          `;
+          hazardsWrap.appendChild(card);
+        });
+      }
+
+      const ppeWrap = document.getElementById('aiPpeList');
+      ppeWrap.innerHTML = '';
+      (res.ppeRecommendation || []).forEach(p => {
+        const span = document.createElement('span');
+        span.className = 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-blue-900 text-[11px] font-bold';
+        span.textContent = `${PPE_ICONS[p] || '🛡️'} ${p}`;
+        ppeWrap.appendChild(span);
+      });
+
+      document.getElementById('aiGoodPointsText').textContent = res.goodPoints || '추가 특이사항 없음';
+      document.getElementById('aiResultContainer').classList.remove('hidden');
+    }
+
+    document.getElementById('analyzeHazardBtn')?.addEventListener('click', analyzeHazardPhoto);
+
+    document.getElementById('sendAiToFeedbackBtn')?.addEventListener('click', async () => {
+      if (!aiLastAnalysisResult) return;
+      const aiZone = document.getElementById('aiZoneSelect').value;
+      document.getElementById('fbZoneSelect').value = aiZone;
+      document.getElementById('fbCategory').value = '위험요인 신고';
+
+      const hazardLines = (aiLastAnalysisResult.hazards || [])
+        .map((h, i) => `${i + 1}) ${h.title} [${h.severity}]: ${h.detail} → 조치: ${h.action}`)
+        .join('\n');
+
+      document.getElementById('fbContent').value =
+        `[AI 카메라 위험진단 요약 - 위험도: ${aiLastAnalysisResult.overallRisk}]\n` +
+        `${aiLastAnalysisResult.summary}\n` +
+        (hazardLines ? `\n${hazardLines}` : '');
+
+      if (aiCurrentImageDataUrl) {
+        fbAttachedPhotoUrl = await dataUrlToThumb(aiCurrentImageDataUrl, 480, 0.65);
+        document.getElementById('fbPhotoPreview').src = fbAttachedPhotoUrl;
+        document.getElementById('fbPhotoPreviewWrap').classList.remove('hidden');
+        document.getElementById('fbPhotoPreviewWrap').classList.add('flex');
+      }
+
+      switchRightTab('feedback');
+      document.getElementById('fbContent').focus();
+      showToast('✨ AI 진단 내용과 사진이 신고 양식에 입력되었습니다. 확인 후 등록해 주세요.');
+    });
+
+    // ---------------------------------------------------------
+    // 12. 종사자 의견 · 위험신고 청취함 (localStorage 영구 저장)
+    // ---------------------------------------------------------
+    const DEFAULT_FEEDBACKS = [
+      {
+        id: 'fb_sample_1',
+        zoneId: 'press',
+        category: '위험요인 신고',
+        author: '프레스 작업자(예시)',
+        content: '프레스 #4 하부 유압 호스 주변에 소량 오일 비침이 있어 미끄러움 주의가 필요합니다. 흡착포 임시 조치 완료.',
+        photo: '',
+        status: '조치중',
+        createdAt: '2026-04-06 09:20'
+      },
+      {
+        id: 'fb_sample_2',
+        zoneId: 'machining',
+        category: '개선 제안',
+        author: '익명 종사자(예시)',
+        content: 'CNC #10 청소 시 LOTO 표지판 거치대가 조금 더 잘 보이는 위치로 이동되면 좋겠습니다.',
+        photo: '',
+        status: '접수됨',
+        createdAt: '2026-04-06 13:45'
+      }
+    ];
+
+    let fbFilterMode = 'all';
+    let fbAttachedPhotoUrl = '';
+    let pendingDeleteFbId = null;
+
+    function loadFeedbacks() {
+      try {
+        const saved = localStorage.getItem(FEEDBACK_STORAGE_KEY);
+        if (!saved) return JSON.parse(JSON.stringify(DEFAULT_FEEDBACKS));
+        const parsed = JSON.parse(saved);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (err) {
+        return JSON.parse(JSON.stringify(DEFAULT_FEEDBACKS));
+      }
+    }
+
+    let workerFeedbacks = loadFeedbacks();
+
+    function saveFeedbacks() {
+      try {
+        localStorage.setItem(FEEDBACK_STORAGE_KEY, JSON.stringify(workerFeedbacks));
+      } catch (err) {
+        showToast('⚠️ 저장 공간이 부족합니다. 오래된 사진 첨부 의견을 정리해 주세요.');
+      }
+    }
+
+    function getZoneLabelById(zoneId) {
+      if (!zoneId || zoneId === 'common') return '공장 전체 / 공통';
+      return safetyData[zoneId] ? safetyData[zoneId].name : zoneId;
+    }
+
+    function updateFeedbackBadges() {
+      const total = workerFeedbacks.length;
+      const hCnt = document.getElementById('headerFeedbackCount');
+      const tCnt = document.getElementById('tabFeedbackCount');
+      if (hCnt) hCnt.textContent = total;
+      if (tCnt) tCnt.textContent = total;
+      updateZoneQuickFeedbackCount();
+    }
+
+    function updateZoneQuickFeedbackCount() {
+      const labelEl = document.getElementById('quickZoneFbLabel');
+      if (!labelEl) return;
+      if (!selectedZoneId) {
+        labelEl.textContent = '구역 의견 남기기';
+        return;
+      }
+      const cnt = workerFeedbacks.filter(f => f.zoneId === selectedZoneId).length;
+      labelEl.textContent = cnt > 0 ? `구역 의견 (${cnt}건)` : '구역 의견 남기기';
+    }
+
+    function setFeedbackFilterMode(mode) {
+      fbFilterMode = mode;
+      const allBtn = document.getElementById('fbFilterAllBtn');
+      const zoneBtn = document.getElementById('fbFilterZoneBtn');
+      if (mode === 'zone') {
+        zoneBtn.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-900 text-white transition';
+        allBtn.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 transition';
+      } else {
+        allBtn.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-900 text-white transition';
+        zoneBtn.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 transition';
+      }
+      renderFeedbackList();
+    }
+
+    document.getElementById('fbFilterAllBtn')?.addEventListener('click', () => setFeedbackFilterMode('all'));
+    document.getElementById('fbFilterZoneBtn')?.addEventListener('click', () => {
+      if (!selectedZoneId) {
+        showToast('💡 좌측 도면에서 구역을 먼저 선택하면 해당 구역 의견만 모아볼 수 있습니다.');
+        return;
+      }
+      setFeedbackFilterMode('zone');
+    });
+
+    function renderFeedbackList() {
+      updateFeedbackBadges();
+      const listEl = document.getElementById('feedbackList');
+      const summaryEl = document.getElementById('fbListSummary');
+      if (!listEl) return;
+
+      const filtered = fbFilterMode === 'zone' && selectedZoneId
+        ? workerFeedbacks.filter(f => f.zoneId === selectedZoneId)
+        : workerFeedbacks;
+
+      if (summaryEl) {
+        summaryEl.textContent = fbFilterMode === 'zone' && selectedZoneId
+          ? `${getZoneLabelById(selectedZoneId)} · ${filtered.length}건`
+          : `전체 ${filtered.length}건`;
+      }
+
+      listEl.innerHTML = '';
+
+      if (filtered.length === 0) {
+        listEl.innerHTML = `
+          <div class="py-8 text-center rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 space-y-1">
+            <p class="text-xs font-bold text-slate-600">등록된 종사자 의견이 없습니다.</p>
+            <p class="text-[11px] text-slate-400">위 양식에서 현장의 위험요인이나 개선 의견을 남겨주세요.</p>
+          </div>`;
+        return;
+      }
+
+      const statusStyleMap = {
+        '접수됨': 'bg-slate-100 text-slate-700 border-slate-300',
+        '조치중': 'bg-amber-100 text-amber-800 border-amber-300',
+        '조치완료': 'bg-emerald-100 text-emerald-800 border-emerald-300'
+      };
+      const catStyleMap = {
+        '위험요인 신고': 'bg-red-100 text-red-700',
+        '아차사고 제보': 'bg-orange-100 text-orange-800',
+        '개선 제안': 'bg-blue-100 text-blue-800',
+        '보호구·설비 요청': 'bg-purple-100 text-purple-800',
+        '기타 의견': 'bg-slate-100 text-slate-700'
+      };
+
+      filtered.forEach(item => {
+        const card = document.createElement('div');
+        card.className = 'rounded-xl border border-slate-200 bg-white p-3 space-y-2 shadow-2xs';
+
+        const statusCls = statusStyleMap[item.status] || statusStyleMap['접수됨'];
+        const catCls = catStyleMap[item.category] || catStyleMap['기타 의견'];
+        const isConfirmingDelete = pendingDeleteFbId === item.id;
+
+        card.innerHTML = `
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold ${catCls}">${escapeHtml(item.category)}</span>
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700">${escapeHtml(getZoneLabelById(item.zoneId))}</span>
+            </div>
+            <button type="button" data-action="cycle-status" data-id="${item.id}" title="클릭하여 처리상태 변경"
+              class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border shrink-0 cursor-pointer hover:opacity-80 transition ${statusCls}">
+              ${escapeHtml(item.status)} ↻
+            </button>
+          </div>
+          <p class="text-xs text-slate-800 leading-relaxed whitespace-pre-line">${escapeHtml(item.content)}</p>
+          ${item.photo ? `
+            <div>
+              <img src="${item.photo}" alt="현장 첨부 사진" data-action="open-photo" data-id="${item.id}"
+                class="w-24 h-20 object-cover rounded-lg border border-slate-200 cursor-pointer hover:opacity-90 transition" />
+            </div>
+          ` : ''}
+          <div class="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-400">
+            <span>작성: <b class="text-slate-600">${escapeHtml(item.author)}</b> · ${escapeHtml(item.createdAt)}</span>
+            <button type="button" data-action="delete" data-id="${item.id}"
+              class="${isConfirmingDelete ? 'text-red-600 font-extrabold underline' : 'text-slate-400 hover:text-red-600 font-semibold'} transition">
+              ${isConfirmingDelete ? '정말 삭제?' : '삭제'}
+            </button>
+          </div>
+        `;
+        listEl.appendChild(card);
+      });
+    }
+
+    document.getElementById('feedbackList')?.addEventListener('click', (e) => {
+      const target = e.target.closest('[data-action]');
+      if (!target) return;
+      const action = target.getAttribute('data-action');
+      const id = target.getAttribute('data-id');
+      const idx = workerFeedbacks.findIndex(f => f.id === id);
+      if (idx === -1) return;
+
+      if (action === 'cycle-status') {
+        const order = ['접수됨', '조치중', '조치완료'];
+        const nextIdx = (order.indexOf(workerFeedbacks[idx].status) + 1) % order.length;
+        workerFeedbacks[idx].status = order[nextIdx];
+        pendingDeleteFbId = null;
+        saveFeedbacks();
+        renderFeedbackList();
+        showToast(`상태가 [${workerFeedbacks[idx].status}](으)로 변경되었습니다.`);
+      } else if (action === 'open-photo') {
+        const item = workerFeedbacks[idx];
+        document.getElementById('photoModalTitle').textContent = `${getZoneLabelById(item.zoneId)} · ${item.category}`;
+        document.getElementById('photoModalImg').src = item.photo;
+        document.getElementById('photoModal').classList.remove('hidden');
+      } else if (action === 'delete') {
+        if (pendingDeleteFbId === id) {
+          workerFeedbacks.splice(idx, 1);
+          pendingDeleteFbId = null;
+          saveFeedbacks();
+          renderFeedbackList();
+          showToast('🗑️ 의견이 삭제되었습니다.');
+        } else {
+          pendingDeleteFbId = id;
+          renderFeedbackList();
+        }
+      }
+    });
+
+    document.getElementById('fbPhotoInput')?.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        fbAttachedPhotoUrl = await fileToResizedDataUrl(file, 480, 0.65);
+        document.getElementById('fbPhotoPreview').src = fbAttachedPhotoUrl;
+        document.getElementById('fbPhotoPreviewWrap').classList.remove('hidden');
+        document.getElementById('fbPhotoPreviewWrap').classList.add('flex');
+      } catch (err) {
+        showToast('⚠️ 첨부 사진 처리에 실패했습니다.');
+      }
+      e.target.value = '';
+    });
+
+    document.getElementById('clearFbPhotoBtn')?.addEventListener('click', () => {
+      fbAttachedPhotoUrl = '';
+      document.getElementById('fbPhotoPreview').src = '';
+      document.getElementById('fbPhotoPreviewWrap').classList.add('hidden');
+      document.getElementById('fbPhotoPreviewWrap').classList.remove('flex');
+    });
+
+    document.getElementById('feedbackForm')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const content = document.getElementById('fbContent').value.trim();
+      if (!content) return;
+
+      const now = new Date();
+      const timestamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+      workerFeedbacks.unshift({
+        id: 'fb_' + Date.now(),
+        zoneId: document.getElementById('fbZoneSelect').value || 'common',
+        category: document.getElementById('fbCategory').value,
+        author: document.getElementById('fbAuthor').value.trim() || '익명 종사자',
+        content,
+        photo: fbAttachedPhotoUrl,
+        status: '접수됨',
+        createdAt: timestamp
+      });
+      saveFeedbacks();
+
+      document.getElementById('fbContent').value = '';
+      fbAttachedPhotoUrl = '';
+      document.getElementById('fbPhotoPreview').src = '';
+      document.getElementById('fbPhotoPreviewWrap').classList.add('hidden');
+      document.getElementById('fbPhotoPreviewWrap').classList.remove('flex');
+      pendingDeleteFbId = null;
+
+      renderFeedbackList();
+      showToast('✅ 종사자 의견이 등록되었습니다.');
+    });
+
+    document.getElementById('closePhotoModalBtn')?.addEventListener('click', () => {
+      document.getElementById('photoModal').classList.add('hidden');
+    });
+    document.getElementById('photoModal')?.addEventListener('click', (e) => {
+      if (e.target.id === 'photoModal') document.getElementById('photoModal').classList.add('hidden');
+    });
+
+    // ---------------------------------------------------------
+    // 13. 초기화 실행
+    // ---------------------------------------------------------
+    window.addEventListener('DOMContentLoaded', () => {
+      renderCncChips();
+      renderSafetyMarkers();
+      populateQuickSelect();
+      updateLayerVisibility();
+      applyTransform();
+      renderFeedbackList();
+    });
+  </script>
+</body>
+</html>
